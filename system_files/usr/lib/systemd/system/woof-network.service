@@ -1,0 +1,14 @@
+[Unit]
+Description=Woof: nätverk för skrivborden (egen IP per skrivbord på kabel, NAT på wifi)
+Wants=network-online.target netavark-dhcp-proxy.socket
+After=network-online.target NetworkManager.service netavark-dhcp-proxy.socket
+Before=wolf.service woof-seatd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+ExecStart=/usr/libexec/woof/network.sh
+
+[Install]
+WantedBy=multi-user.target

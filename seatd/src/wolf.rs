@@ -1,12 +1,15 @@
-//! Klient för Wolfs HTTP-API över unix-socket och start av lokala sessioner.
+//! Klient för Wolfs HTTP-API över unix-socket, start av lokala sessioner och
+//! hantering av Wolfs appar och fasta klienter.
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::UdpSocket;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+pub const MOONLIGHT_PROFILE: &str = "moonlight-profile-id";
 
 #[derive(Clone)]
 pub struct WolfClient {
@@ -91,42 +94,70 @@ impl WolfClient {
         Ok(value)
     }
 
-    /// Hittar app-id för en app utifrån titeln. Wolfs API kan bara starta appar i
-    /// Moonlight-profilen; finns appen bara i en annan profil (som XFCE i Wolfs
-    /// standardkonfiguration) kopieras den dit först.
-    pub fn app_id(&self, title: &str) -> Result<String> {
-        if let Some(id) = self.find_moonlight_app(title)? {
-            return Ok(id);
-        }
-        let profiles = self.get("/api/v1/profiles")?;
-        let mut all_titles = Vec::new();
-        for profile in profiles["profiles"].as_array().cloned().unwrap_or_default() {
-            for app in profile["apps"].as_array().cloned().unwrap_or_default() {
-                let t = app["title"].as_str().unwrap_or("").to_string();
-                if t.eq_ignore_ascii_case(title) {
-                    log::info!(
-                        "kopierar appen '{t}' från profilen '{}' till Moonlight-profilen",
-                        profile["id"].as_str().unwrap_or("?")
-                    );
-                    self.post("/api/v1/apps/add", &app)?;
-                    return self
-                        .find_moonlight_app(title)?
-                        .ok_or_else(|| anyhow!("appen '{title}' syns inte efter kopieringen"));
-                }
-                all_titles.push(t);
-            }
-        }
-        bail!("hittade ingen Wolf-app med titeln '{title}'. Tillgängliga: {all_titles:?}")
+    // --- Appar ---------------------------------------------------------------
+
+    pub fn profiles(&self) -> Result<Vec<Value>> {
+        Ok(self.get("/api/v1/profiles")?["profiles"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default())
     }
 
-    fn find_moonlight_app(&self, title: &str) -> Result<Option<String>> {
-        let resp = self.get("/api/v1/apps")?;
-        for app in resp["apps"].as_array().cloned().unwrap_or_default() {
-            if app["title"].as_str().map(|t| t.eq_ignore_ascii_case(title)) == Some(true) {
-                return Ok(app["id"].as_str().map(str::to_string));
+    /// Apparna i Moonlight-profilen (det Moonlight-klienter ser).
+    pub fn moonlight_apps(&self) -> Result<Vec<Value>> {
+        Ok(self.get("/api/v1/apps")?["apps"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// Hittar en app på titeln, först i Moonlight-profilen och sedan i övriga profiler.
+    pub fn find_app(&self, title: &str) -> Result<Option<Value>> {
+        let same = |a: &Value| {
+            a["title"]
+                .as_str()
+                .is_some_and(|t| t.eq_ignore_ascii_case(title))
+        };
+        if let Some(a) = self.moonlight_apps()?.into_iter().find(same) {
+            return Ok(Some(a));
+        }
+        for p in self.profiles()? {
+            if let Some(a) = p["apps"]
+                .as_array()
+                .and_then(|apps| apps.iter().find(|a| same(a)).cloned())
+            {
+                return Ok(Some(a));
             }
         }
         Ok(None)
+    }
+
+    pub fn add_app(&self, app: &Value) -> Result<()> {
+        self.post("/api/v1/apps/add", app)?;
+        Ok(())
+    }
+
+    pub fn delete_app(&self, id: &str) -> Result<()> {
+        self.post("/api/v1/apps/delete", &json!({ "id": id }))?;
+        Ok(())
+    }
+
+    // --- Klienter ------------------------------------------------------------
+
+    /// (client_id, app_state_folder) för alla parade klienter.
+    pub fn clients(&self) -> Result<Vec<(String, String)>> {
+        Ok(self.get("/api/v1/clients")?["clients"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|c| {
+                Some((
+                    c["client_id"].as_str()?.to_string(),
+                    c["app_state_folder"].as_str()?.to_string(),
+                ))
+            })
+            .collect())
     }
 
     pub fn stop_session(&self, session_id: &str) -> Result<()> {
@@ -144,23 +175,186 @@ impl WolfClient {
         )?;
         Ok(())
     }
+
+    pub fn running_sessions(&self) -> Result<Vec<String>> {
+        Ok(self.get("/api/v1/sessions")?["sessions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|s| s["client_id"].as_str().map(str::to_string))
+            .collect())
+    }
+}
+
+/// Wolf ger varje session samma id som klienten. För att flera lokala platser ska kunna
+/// köra samtidigt, och för att deras hemkataloger ska sparas, får varje plats en egen fast
+/// "klient" i Wolfs config.toml. Returnerar sant om filen ändrades (Wolf måste startas om).
+pub fn ensure_paired_clients(config_file: &Path, seats: &[String]) -> Result<bool> {
+    let text = std::fs::read_to_string(config_file).with_context(|| {
+        format!(
+            "kan inte läsa Wolfs konfiguration {}",
+            config_file.display()
+        )
+    })?;
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .context("Wolfs config.toml går inte att tolka")?;
+
+    let mut existing: Vec<String> = Vec::new();
+    match doc.get("paired_clients") {
+        Some(toml_edit::Item::Value(toml_edit::Value::Array(a))) => {
+            for v in a.iter() {
+                if let Some(t) = v.as_inline_table() {
+                    if let Some(c) = t.get("client_cert").and_then(|c| c.as_str()) {
+                        existing.push(c.to_string());
+                    }
+                }
+            }
+        }
+        Some(toml_edit::Item::ArrayOfTables(aot)) => {
+            for t in aot.iter() {
+                if let Some(c) = t.get("client_cert").and_then(|c| c.as_str()) {
+                    existing.push(c.to_string());
+                }
+            }
+        }
+        _ => {}
+    }
+
+    let missing: Vec<&String> = seats
+        .iter()
+        .filter(|s| !existing.contains(&seat_cert(s)))
+        .collect();
+    if missing.is_empty() {
+        return Ok(false);
+    }
+
+    if !matches!(
+        doc.get("paired_clients"),
+        Some(toml_edit::Item::ArrayOfTables(_))
+    ) {
+        // Gör om till [[paired_clients]] och behåll befintliga poster.
+        let mut aot = toml_edit::ArrayOfTables::new();
+        if let Some(toml_edit::Item::Value(toml_edit::Value::Array(a))) = doc.get("paired_clients")
+        {
+            for v in a.iter() {
+                if let Some(t) = v.as_inline_table() {
+                    aot.push(t.clone().into_table());
+                }
+            }
+        }
+        doc.insert("paired_clients", toml_edit::Item::ArrayOfTables(aot));
+    }
+    let aot = doc["paired_clients"]
+        .as_array_of_tables_mut()
+        .expect("array of tables");
+    for seat in missing {
+        let mut t = toml_edit::Table::new();
+        t["client_cert"] = toml_edit::value(seat_cert(seat));
+        t["app_state_folder"] = toml_edit::value(seat_folder(seat));
+        aot.push(t);
+    }
+    let tmp = config_file.with_extension("toml.woof-tmp");
+    std::fs::write(&tmp, doc.to_string())?;
+    std::fs::rename(&tmp, config_file)?;
+    Ok(true)
+}
+
+pub fn seat_cert(seat: &str) -> String {
+    format!("woof-seat-{seat}")
+}
+
+pub fn seat_folder(seat: &str) -> String {
+    format!("woof-{seat}")
+}
+
+/// Lokalt administrerad MAC-adress som alltid blir samma för en plats.
+pub fn seat_mac(seat: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in format!("woof:{seat}").bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    let b = h.to_be_bytes();
+    format!(
+        "02:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+        b[0], b[1], b[2], b[3], b[4]
+    )
+}
+
+/// Byter ut språk/tangentbord i en lista med miljövariabler.
+pub fn apply_env(env: &mut Vec<Value>, locale_env: &[String]) {
+    let keys: Vec<&str> = locale_env
+        .iter()
+        .filter_map(|e| e.split_once('=').map(|(k, _)| k))
+        .collect();
+    env.retain(|v| {
+        let s = v.as_str().unwrap_or("");
+        let k = s.split_once('=').map(|(k, _)| k).unwrap_or(s);
+        !(keys.contains(&k) || k == "XKB_DEFAULT_VARIANT")
+    });
+    env.extend(locale_env.iter().map(|e| Value::String(e.clone())));
+}
+
+/// Sätter Docker-nätverk (och fast MAC-adress) i en runner-definition.
+pub fn apply_network(runner: &mut Value, network: &str, mac: Option<&str>) -> Result<()> {
+    let base = runner["base_create_json"]
+        .as_str()
+        .unwrap_or("{}")
+        .trim()
+        .trim_end_matches('\\')
+        .to_string();
+    let mut create: Value =
+        serde_json::from_str(&base).context("base_create_json är ingen giltig JSON")?;
+    if !create.is_object() {
+        create = json!({});
+    }
+    if network.is_empty() || network == "podman" || network == "default" {
+        if let Some(hc) = create["HostConfig"].as_object_mut() {
+            hc.remove("NetworkMode");
+        }
+        if let Some(o) = create.as_object_mut() {
+            o.remove("NetworkingConfig");
+            o.remove("MacAddress");
+        }
+    } else {
+        if !create["HostConfig"].is_object() {
+            create["HostConfig"] = json!({});
+        }
+        create["HostConfig"]["NetworkMode"] = json!(network);
+        let mut endpoint = json!({});
+        if let Some(mac) = mac {
+            endpoint["MacAddress"] = json!(mac);
+            create["MacAddress"] = json!(mac);
+        }
+        create["NetworkingConfig"] = json!({ "EndpointsConfig": { network: endpoint } });
+    }
+    runner["base_create_json"] = json!(serde_json::to_string_pretty(&create)?);
+    Ok(())
 }
 
 pub struct LocalSessionSpec<'a> {
-    pub app_id: &'a str,
+    pub seat: &'a str,
+    pub client_id: &'a str,
+    /// Runner (Docker-definition) som ska köras i sessionen.
+    pub runner: Value,
     pub width: u32,
     pub height: u32,
     pub refresh: u32,
     /// unixfdsink-socket (sökväg som syns både i Wolf-containern och på värden).
     pub video_socket: &'a str,
+    /// Pulse-server och utgång för ljudet. None = inget ljud.
+    pub audio: Option<(&'a str, &'a str)>,
     pub video_port: u16,
     pub audio_port: u16,
     /// 16 byte som identifierar sessionens "ping".
     pub secret: [u8; 16],
 }
 
-/// Skapar en Wolf-session utan Moonlight-klient och startar en bildpipeline
-/// som skickar okodade bildrutor till en lokal visare via unixfdsink.
+/// Skapar en Wolf-session utan Moonlight-klient: bilden går okodad till en lokal
+/// visare via unixfdsink, ljudet till en PipeWire-utgång på värden, och appen körs
+/// som en runner i sessionen.
 pub fn start_local_session(wolf: &WolfClient, spec: &LocalSessionSpec) -> Result<String> {
     let zero_hex = "00".repeat(16);
     let created = wolf.post(
@@ -174,7 +368,7 @@ pub fn start_local_session(wolf: &WolfClient, spec: &LocalSessionSpec) -> Result
             "video_height": spec.height,
             "video_refresh_rate": spec.refresh,
             "audio_channel_count": 2,
-            "app_id": spec.app_id,
+            "client_id": spec.client_id,
         }),
     )?;
     let session_id = created["session_id"]
@@ -182,17 +376,23 @@ pub fn start_local_session(wolf: &WolfClient, spec: &LocalSessionSpec) -> Result
         .map(str::to_string)
         .ok_or_else(|| anyhow!("Wolf returnerade inget session_id: {created}"))?;
 
-    // Bilden: Wolfs compositor -> systemminne (WOLF_USE_ZERO_COPY=FALSE) -> BGRx -> unixfdsink.
+    // Bilden: Wolfs compositor -> vanligt minne (WOLF_USE_ZERO_COPY=FALSE) -> BGRx -> unixfdsink.
     let video_pipeline = format!(
         "interpipesrc listen-to={{session_id}}_video is-live=true stream-sync=restart-ts \
          max-bytes=0 max-buffers=1 leaky-type=downstream ! videoconvert ! \
          video/x-raw,format=BGRx ! unixfdsink socket-path={}",
         spec.video_socket
     );
-    // Ljudet tas om hand i nästa steg; tills vidare kastas det.
-    let audio_pipeline = "interpipesrc listen-to={session_id}_audio is-live=true \
-         stream-sync=restart-ts max-bytes=0 max-buffers=3 block=false ! fakesink sync=false"
-        .to_string();
+    let audio_src = "interpipesrc listen-to={session_id}_audio is-live=true \
+         stream-sync=restart-ts max-bytes=0 max-buffers=3 block=false";
+    let audio_pipeline = match spec.audio {
+        Some((server, sink)) => format!(
+            "{audio_src} ! audioconvert ! audioresample ! pulsesink server={server} device={sink} \
+             client-name=woof-{} sync=false",
+            spec.seat
+        ),
+        None => format!("{audio_src} ! fakesink sync=false"),
+    };
 
     // rtp_secret_payload är std::array<char,16> i Wolf. Första försöket som talföljd,
     // andra som sträng, ifall Wolfs JSON-läsare tolkar char annorlunda.
@@ -256,6 +456,15 @@ pub fn start_local_session(wolf: &WolfClient, spec: &LocalSessionSpec) -> Result
         return Err(e.context("kunde inte starta sessionens bild/ljud"));
     }
 
+    // Själva appen (t.ex. XFCE) som runner i sessionen, med platsens egna inställningar.
+    if let Err(e) = wolf.post(
+        "/api/v1/runners/start",
+        &json!({ "stop_stream_when_over": true, "runner": spec.runner, "session_id": session_id }),
+    ) {
+        let _ = wolf.stop_session(&session_id);
+        return Err(e.context("kunde inte starta appen i sessionen"));
+    }
+
     // Wolf startar pipelinen först när den fått ett "ping" från klienten.
     // Vi är klienten, så vi pingar själva.
     send_pings(spec)?;
@@ -287,4 +496,77 @@ pub fn random_secret() -> [u8; 16] {
         *b = ALNUM[(*b as usize) % ALNUM.len()];
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mac_is_stable_and_local() {
+        let a = seat_mac("plats1");
+        assert_eq!(a, seat_mac("plats1"));
+        assert_ne!(a, seat_mac("plats2"));
+        assert!(a.starts_with("02:"));
+        assert_eq!(a.len(), 17);
+    }
+
+    #[test]
+    fn env_is_replaced() {
+        let mut env = vec![
+            json!("RUN_SWAY=true"),
+            json!("LANG=en_US.UTF-8"),
+            json!("XKB_DEFAULT_VARIANT=azerty"),
+        ];
+        apply_env(
+            &mut env,
+            &["LANG=sv_SE.UTF-8".into(), "XKB_DEFAULT_LAYOUT=se".into()],
+        );
+        assert_eq!(
+            env,
+            vec![
+                json!("RUN_SWAY=true"),
+                json!("LANG=sv_SE.UTF-8"),
+                json!("XKB_DEFAULT_LAYOUT=se")
+            ]
+        );
+    }
+
+    #[test]
+    fn network_is_set_and_removed() {
+        let mut r = json!({"type": "docker", "base_create_json": "{\n  \"HostConfig\": {\"IpcMode\": \"host\"}\n}\n\\\n"});
+        apply_network(&mut r, "woof-lan", Some("02:00:00:00:00:01")).unwrap();
+        let c: Value = serde_json::from_str(r["base_create_json"].as_str().unwrap()).unwrap();
+        assert_eq!(c["HostConfig"]["NetworkMode"], "woof-lan");
+        assert_eq!(c["HostConfig"]["IpcMode"], "host");
+        assert_eq!(
+            c["NetworkingConfig"]["EndpointsConfig"]["woof-lan"]["MacAddress"],
+            "02:00:00:00:00:01"
+        );
+        apply_network(&mut r, "podman", None).unwrap();
+        let c: Value = serde_json::from_str(r["base_create_json"].as_str().unwrap()).unwrap();
+        assert!(c["HostConfig"].get("NetworkMode").is_none());
+        assert!(c.get("NetworkingConfig").is_none());
+    }
+
+    #[test]
+    fn paired_clients_are_added_once() {
+        let dir = std::env::temp_dir().join(format!("woof-wolfcfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.toml");
+        std::fs::write(
+            &p,
+            "config_version = 7\npaired_clients = []\n\n[[profiles]]\nid = \"x\"\n",
+        )
+        .unwrap();
+        let seats = vec!["plats1".to_string(), "plats2".to_string()];
+        assert!(ensure_paired_clients(&p, &seats).unwrap());
+        assert!(!ensure_paired_clients(&p, &seats).unwrap());
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("woof-seat-plats2"));
+        assert!(text.contains("[[profiles]]"));
+        let parsed: toml::Value = toml::from_str(&text).unwrap();
+        assert_eq!(parsed["paired_clients"].as_array().unwrap().len(), 2);
+        std::fs::remove_dir_all(dir).ok();
+    }
 }

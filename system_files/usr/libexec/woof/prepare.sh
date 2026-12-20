@@ -63,4 +63,7 @@ if [[ -r /sys/module/nvidia/version ]]; then
     echo "NVIDIA_DRIVER_VOLUME_NAME=nvidia-driver-vol" >> "$ENV_FILE"
 fi
 
+# Tangentbordslayout för skrivbord som körs direkt på Wolfs compositor (t.ex. XFCE).
+/usr/bin/woof-seatd wolf-env >> "$ENV_FILE" 2>/dev/null || echo "XKB_DEFAULT_LAYOUT=se" >> "$ENV_FILE"
+
 log "klar: $(tr '\n' ' ' < "$ENV_FILE")"

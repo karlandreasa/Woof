@@ -1,37 +1,37 @@
-# Woof: platser (skrivbord) och vilka enheter som hör till vilken plats.
-#
-# Ändra filen och kör sedan:  sudo systemctl restart woof-seatd
-# (platserna startas om, öppna program stängs).
-#
-# Kör  sudo woof-seatd list  för att se skärmarnas namn och enheternas regler.
+# Woof: platser och inställningar.
+# Enklast att ändra i webbgränssnittet: http://<datorns-ip>:8090/
+# (användare "woof", lösenordet finns i /var/lib/woof/web-password).
+# Ändrar du filen för hand: sudo systemctl restart woof-seatd
+# Obs: webbgränssnittet skriver om filen, då försvinner kommentarerna.
 
 [wolf]
-# Wolf-appen som startas på varje plats (titel som i Wolfs config.toml).
-app = "Desktop (xfce)"
+# Appen som startas på platserna (titel i Wolf).
+app = "Skrivbord"
 
-# --- Standard: en plats på första skärmen som får alla tangentbord och möss ---
+[desktop]
+keyboard = "se"
+keyboard_variant = ""
+language = "sv_SE.UTF-8"
+# Sätt till true om flera platser ska ha ljud via HDMI/DP på samma grafikkort.
+hdmi_pro_audio = false
+
+# Admin-skrivbordet: första skärmen, får alla enheter som ingen regel pekar ut.
 [[seat]]
 name = "plats1"
-output = "*"        # "*" = första lediga skärm, annars t.ex. "HDMI-A-1"
+output = "*"
 width = 1920
 height = 1080
 refresh = 60
-default = true      # får alla enheter som ingen annan regel pekar ut
+devices = []
+default = true
 
-# --- Exempel på en andra plats --------------------------------------------
+# Exempel på en andra plats:
 # [[seat]]
 # name = "plats2"
-# output = "DP-2"
+# output = "DP-2"            # se: sudo woof-seatd list
 # width = 2560
 # height = 1440
-# devices = [
-#   # En viss enhet, oavsett port (följer med mellan datorer om den har serienummer):
-#   "usb:046d:c52b",
-#   "by-id:usb-Logitech_USB_Receiver-*",
-#   # Allt som kopplas in i en viss USB-port eller hubb (gäller bara den här datorn):
-#   "by-path:pci-0000:00:14.0-usb-0:2.*",
-#   # På enhetens namn:
-#   "name:Dell KB216*",
-# ]
-#
-# Regler går före default. Jokertecken: * och ?.
+# refresh = 60
+# audio_sink = ""            # tomt = skärmens HDMI/DP-ljud om möjligt
+# devices = ["usb:046d:c52b", "by-path:pci-0000:00:14.0-usb-0:2:*"]
+# default = false

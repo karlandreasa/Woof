@@ -10,6 +10,8 @@ dnf5 install -y \
     sway \
     foot \
     jq \
+    pulseaudio-utils \
+    kbd \
     qemu-guest-agent \
     gstreamer1 \
     gstreamer1-plugins-base \
@@ -36,6 +38,8 @@ systemctl set-default graphical.target
 systemctl enable podman.socket
 systemctl enable woof-prepare.service
 systemctl enable woof-seatd.service
+systemctl enable woof-network.service
+systemctl enable netavark-dhcp-proxy.socket || true
 systemctl enable qemu-guest-agent.service || true
 # Wolf-tjänsten genereras av Quadlet från /etc/containers/systemd/wolf.container
 # och startas via [Install] i den filen.

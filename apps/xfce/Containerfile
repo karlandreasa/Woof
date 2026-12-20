@@ -1,0 +1,7 @@
+# Byggs med apps/ som kontext: podman build -f apps/xfce/Containerfile apps
+# Woofs skrivbord: Games on Whales XFCE + svenska (och andra språk) + aktivitetshanterare.
+ARG BASE_IMAGE=ghcr.io/games-on-whales/xfce:fedora
+FROM ${BASE_IMAGE}
+
+COPY install-languages.sh /tmp/install-languages.sh
+RUN bash /tmp/install-languages.sh xfce4-taskmanager && rm /tmp/install-languages.sh

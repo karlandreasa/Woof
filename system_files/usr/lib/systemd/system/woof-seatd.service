@@ -1,7 +1,7 @@
 [Unit]
 Description=Woof: Wolf-sessioner på fysiska skärmar
-Wants=wolf.service woof-sway.service
-After=wolf.service woof-sway.service
+Wants=wolf.service woof-sway.service woof-network.service
+After=wolf.service woof-sway.service woof-network.service
 
 [Service]
 Environment=RUST_LOG=info

@@ -1,0 +1,47 @@
+---
+# Bygger Woofs appavbildningar (skrivbord och Steam) ovanpå Games on Whales egna.
+name: Build app images
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - '.github/workflows/build-apps.yml'
+  schedule:
+    - cron: '35 3 * * 1'  # varje måndag, så att Games on Whales uppdateringar kommer med
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build woof-${{ matrix.app }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [xfce, steam]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Maximize build space
+        uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+
+      - name: Build
+        run: |
+          set -euxo pipefail
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/woof-${{ matrix.app }}"
+          echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
+          podman build --pull=newer \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.description=Woof ${{ matrix.app }} (Games on Whales + svenska)" \
+            -t "${IMAGE}:latest" -f "apps/${{ matrix.app }}/Containerfile" apps
+
+      - name: Push
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euxo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          podman push "${IMAGE}:latest"

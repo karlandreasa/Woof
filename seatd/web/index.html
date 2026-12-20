@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Woof</title>
+<style>
+  :root { --bg:#14161a; --card:#1d2026; --line:#2c3038; --text:#e6e8eb; --dim:#9aa1ab; --acc:#e0a040; --ok:#4caf7a; --bad:#e05a5a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:14px 22px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:12px; }
+  header h1 { margin:0; font-size:20px; } header span { color:var(--dim); }
+  main { max-width:1100px; margin:0 auto; padding:18px 22px 60px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:18px; }
+  h2 { margin:0 0 4px; font-size:17px; } .hint { color:var(--dim); margin:0 0 12px; font-size:13px; }
+  table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:6px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--dim); font-weight:500; font-size:13px; }
+  input, select, button { font:inherit; color:var(--text); background:#262a31; border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
+  input[type=number] { width:78px; } input.name { width:110px; }
+  button { cursor:pointer; } button.primary { background:var(--acc); color:#1a1a1a; border-color:var(--acc); font-weight:600; }
+  button.danger { border-color:var(--bad); color:var(--bad); } button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--line); margin-right:6px; }
+  .dot.on { background:var(--ok); box-shadow:0 0 8px var(--ok); }
+  .rule { display:inline-block; background:#262a31; border:1px solid var(--line); border-radius:5px; padding:1px 6px; margin:2px 4px 2px 0; font-size:12px; font-family:monospace; }
+  .rule button { padding:0 4px; margin-left:4px; border:0; background:none; color:var(--bad); }
+  .status { font-size:13px; color:var(--dim); } .err { color:var(--bad); }
+  #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#262a31; border:1px solid var(--line); padding:8px 14px; border-radius:8px; display:none; }
+  ul.log { margin:0; padding-left:18px; color:var(--dim); font-size:13px; max-height:180px; overflow:auto; }
+  label { display:inline-flex; gap:6px; align-items:center; }
+</style>
+</head>
+<body>
+<header><h1>Woof</h1><span>Wolf but tamed</span></header>
+<main>
+
+<section>
+  <h2>Platser</h2>
+  <p class="hint">En plats är ett eget skrivbord på en egen skärm. Admin-skrivbordet får alla enheter som ingen regel pekar ut.
+  Ändringar av skärm, upplösning, app eller ljud startar om just den platsen.</p>
+  <table>
+    <thead><tr><th>Namn</th><th>Skärm</th><th>Upplösning</th><th>App</th><th>Ljud</th><th>Admin</th><th>Enhetsregler</th><th></th></tr></thead>
+    <tbody id="seats"></tbody>
+  </table>
+  <div class="row">
+    <button id="addSeat">+ Ny plats</button>
+    <button class="primary" id="saveSeats" disabled>Spara platser</button>
+    <button id="undoSeats" disabled>Ångra</button>
+  </div>
+</section>
+
+<section>
+  <h2>Enheter</h2>
+  <p class="hint">Rör musen eller tryck på en tangent: enheten lyser grönt här. Välj plats för att koppla den direkt, utan omstart.
+  "Enheten" följer med till andra datorer, "USB-porten" gäller allt som kopplas in i den porten på just den här datorn.
+  Ctrl+Alt+Del på en plats öppnar aktivitetshanteraren, två gånger inom 5 sekunder startar om platsen.</p>
+  <table>
+    <thead><tr><th></th><th>Enhet</th><th>Typ</th><th>Plats</th><th>Koppla via</th></tr></thead>
+    <tbody id="devices"></tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Språk och tangentbord</h2>
+  <p class="hint">Gäller alla skrivbord, lokala och via Moonlight. Nya sessioner får inställningen direkt;
+  starta om Wolf för att ändra de som redan körs.</p>
+  <div class="row">
+    <label>Layout <input id="kb" list="kbList" style="width:90px"></label>
+    <datalist id="kbList"><option value="se"><option value="no"><option value="dk"><option value="fi"><option value="us"><option value="gb"><option value="de"></datalist>
+    <label>Variant <input id="kbv" placeholder="(standard)" style="width:130px"></label>
+    <label>Språk <select id="lang">
+      <option value="sv_SE.UTF-8">Svenska</option><option value="en_US.UTF-8">Engelska (US)</option>
+      <option value="en_GB.UTF-8">Engelska (UK)</option><option value="nb_NO.UTF-8">Norska</option>
+      <option value="da_DK.UTF-8">Danska</option><option value="fi_FI.UTF-8">Finska</option><option value="de_DE.UTF-8">Tyska</option>
+    </select></label>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="pro"> Ljud på flera HDMI/DP-skärmar samtidigt (pro-audio-läge)</label>
+  </div>
+  <div class="row">
+    <button class="primary" id="saveDesktop">Spara</button>
+    <button class="danger" id="restartWolf">Starta om Wolf och alla skrivbord</button>
+    <span class="status" id="net"></span>
+  </div>
+</section>
+
+<section>
+  <h2>Moonlight-appar</h2>
+  <p class="hint">Det här ser Moonlight-klienter. Woofs egna appar får språk, tangentbord och nätverk från inställningarna ovan.</p>
+  <table><thead><tr><th>App</th><th>Avbildning</th><th></th></tr></thead><tbody id="apps"></tbody></table>
+  <div class="row">
+    <button data-add="desktop">+ Skrivbord (Woof)</button>
+    <button data-add="steam">+ Steam Big Picture (Woof)</button>
+    <select id="catalog"></select><button id="addCatalog">+ Lägg till</button>
+  </div>
+</section>
+
+<section>
+  <h2>Händelser</h2>
+  <ul class="log" id="log"></ul>
+</section>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let state = null, seatsDraft = null, seatsDirty = false, desktopLoaded = false;
+
+function toast(msg, bad) {
+  const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; t.style.color = bad ? 'var(--bad)' : '';
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 3500);
+}
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const opt = (v, label, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(label)}</option>`;
+
+function setDirty(d) { seatsDirty = d; $('#saveSeats').disabled = !d; $('#undoSeats').disabled = !d; }
+
+function renderSeats() {
+  const rows = seatsDraft.map((s, i) => {
+    const rt = (state.seats || []).find(x => x.config.name === s.name);
+    const outs = opt('*', 'Första lediga', s.output === '*') + state.outputs.map(o => opt(o.name, `${o.name} – ${o.desc}`, s.output === o.name)).join('');
+    const sinks = opt('', 'Automatiskt', !s.audio_sink) + state.sinks.map(k => opt(k.name, k.description || k.name, s.audio_sink === k.name)).join('');
+    const apps = [...new Set([...(state.moonlight_apps || []).map(a => a.title), ...(state.catalog || [])])];
+    const rules = (s.devices || []).map((r, j) => `<span class="rule">${esc(r)}<button title="Ta bort" data-rm="${i}:${j}">×</button></span>`).join('') || '<span class="status">–</span>';
+    return `<tr>
+      <td><input class="name" data-i="${i}" data-k="name" value="${esc(s.name)}"></td>
+      <td><select data-i="${i}" data-k="output">${outs}</select><div class="status">${esc(rt && rt.output ? 'på ' + rt.output : '')}</div></td>
+      <td><input type="number" data-i="${i}" data-k="width" value="${s.width}"> × <input type="number" data-i="${i}" data-k="height" value="${s.height}"> @ <input type="number" data-i="${i}" data-k="refresh" value="${s.refresh}" style="width:60px"></td>
+      <td><select data-i="${i}" data-k="app">${opt('', 'Standard', !s.app)}${apps.map(a => opt(a, a, s.app === a)).join('')}</select></td>
+      <td><select data-i="${i}" data-k="audio_sink" style="max-width:200px">${sinks}</select></td>
+      <td><input type="radio" name="def" data-i="${i}" data-k="default" ${s.default ? 'checked' : ''}></td>
+      <td>${rules}</td>
+      <td><button data-restart="${esc(s.name)}" ${rt ? '' : 'disabled'}>Starta om</button> <button class="danger" data-del="${i}">Ta bort</button>
+        <div class="status ${rt && /fel/.test(rt.status) ? 'err' : ''}">${esc(rt ? rt.status : '')}</div></td>
+    </tr>`;
+  });
+  $('#seats').innerHTML = rows.join('');
+}
+
+function renderDevices() {
+  const seatNames = (state.config_seats || []).map(s => s.name);
+  const admin = (state.config_seats || []).find(s => s.default);
+  $('#devices').innerHTML = state.devices.map(d => {
+    const on = d.active_ms_ago !== null && d.active_ms_ago < 1500;
+    const ruleSeat = (state.config_seats || []).find(s => (s.devices || []).some(r => r === d.device_rule || r === d.port_rule));
+    const sel = opt('', admin ? `Admin (${admin.name})` : 'Ingen', !ruleSeat) + seatNames.map(n => opt(n, n, ruleSeat && ruleSeat.name === n)).join('');
+    const viaPort = ruleSeat && (ruleSeat.devices || []).includes(d.port_rule);
+    return `<tr>
+      <td><span class="dot ${on ? 'on' : ''}"></span></td>
+      <td>${esc(d.name)}<div class="status">${esc(d.path)}${d.seat ? ' · används av ' + esc(d.seat) : ' · används inte'}</div></td>
+      <td>${esc(d.kind)}</td>
+      <td><select data-assign="${esc(d.path)}">${sel}</select></td>
+      <td><select data-via="${esc(d.path)}">${opt('device', 'Enheten', !viaPort)}${d.port_rule ? opt('port', 'USB-porten', viaPort) : ''}</select></td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="5" class="status">Inga tangentbord, möss eller handkontroller hittades.</td></tr>';
+}
+
+function renderRest() {
+  if (!desktopLoaded) {
+    $('#kb').value = state.desktop.keyboard; $('#kbv').value = state.desktop.keyboard_variant;
+    $('#lang').value = state.desktop.language; $('#pro').checked = state.desktop.hdmi_pro_audio; desktopLoaded = true;
+  }
+  $('#net').textContent = state.network === 'podman' ? 'Nätverk: delat (NAT), t.ex. wifi' : `Nätverk: egen IP per skrivbord (${state.network})`;
+  $('#apps').innerHTML = state.moonlight_apps.map(a =>
+    `<tr><td>${esc(a.title)}</td><td class="status">${esc(a.image || '')}</td><td><button class="danger" data-rmapp="${esc(a.id)}">Ta bort</button></td></tr>`).join('');
+  const cur = $('#catalog').value;
+  $('#catalog').innerHTML = state.catalog.map(c => opt(c, c, c === cur)).join('');
+  $('#log').innerHTML = [...state.messages].reverse().map(m => `<li>${esc(m)}</li>`).join('');
+}
+
+async function refresh() {
+  try {
+    state = await api('/api/state');
+    if (!seatsDirty) { seatsDraft = JSON.parse(JSON.stringify(state.config_seats || [])); renderSeats(); }
+    if (!document.activeElement || !document.activeElement.closest('#devices')) renderDevices();
+    renderRest();
+  } catch (e) { toast('Kan inte nå Woof: ' + e.message, true); }
+}
+
+document.addEventListener('input', e => {
+  const t = e.target; if (t.dataset.i === undefined) return;
+  const s = seatsDraft[+t.dataset.i], k = t.dataset.k;
+  if (k === 'default') seatsDraft.forEach((x, j) => x.default = j === +t.dataset.i);
+  else if (['width', 'height', 'refresh'].includes(k)) s[k] = parseInt(t.value || '0', 10);
+  else if (k === 'app') s.app = t.value || null;
+  else s[k] = t.value;
+  setDirty(true);
+});
+document.addEventListener('click', async e => {
+  const t = e.target;
+  try {
+    if (t.dataset.rm) { const [i, j] = t.dataset.rm.split(':').map(Number); seatsDraft[i].devices.splice(j, 1); setDirty(true); renderSeats(); }
+    else if (t.dataset.del !== undefined) { seatsDraft.splice(+t.dataset.del, 1); setDirty(true); renderSeats(); }
+    else if (t.dataset.restart) { await api('/api/seat/restart', { name: t.dataset.restart }); toast('Startar om ' + t.dataset.restart); }
+    else if (t.dataset.rmapp) { if (confirm('Ta bort appen från Moonlight?')) { await api('/api/apps/delete', { name: t.dataset.rmapp }); toast('Tar bort'); } }
+    else if (t.dataset.add) { await api('/api/apps/add', { name: t.dataset.add }); toast('Lägger till'); }
+  } catch (err) { toast(err.message, true); }
+});
+document.addEventListener('change', async e => {
+  const t = e.target;
+  if (!t.dataset.assign && !t.dataset.via) return;
+  const path = t.dataset.assign || t.dataset.via;
+  const row = t.closest('tr');
+  try {
+    await api('/api/device/assign', { path, seat: row.querySelector('[data-assign]').value, rule: row.querySelector('[data-via]').value });
+    toast('Enheten kopplad'); t.blur(); refresh();
+  } catch (err) { toast(err.message, true); }
+});
+$('#addSeat').onclick = () => {
+  let n = seatsDraft.length + 1; while (seatsDraft.some(s => s.name === 'plats' + n)) n++;
+  seatsDraft.push({ name: 'plats' + n, output: '*', width: 1920, height: 1080, refresh: 60, app: null, audio_sink: '', devices: [], default: false });
+  setDirty(true); renderSeats();
+};
+$('#saveSeats').onclick = async () => {
+  try { await api('/api/seats', seatsDraft); setDirty(false); toast('Platserna sparade'); refresh(); } catch (e) { toast(e.message, true); }
+};
+$('#undoSeats').onclick = () => { setDirty(false); refresh(); };
+$('#saveDesktop').onclick = async () => {
+  try {
+    await api('/api/desktop', { keyboard: $('#kb').value.trim(), keyboard_variant: $('#kbv').value.trim(), language: $('#lang').value, hdmi_pro_audio: $('#pro').checked });
+    toast('Sparat');
+  } catch (e) { toast(e.message, true); }
+};
+$('#restartWolf').onclick = async () => {
+  if (!confirm('Alla skrivbord (även Moonlight) stängs och startas om. Fortsätta?')) return;
+  try { await api('/api/wolf/restart', {}); toast('Startar om Wolf…'); } catch (e) { toast(e.message, true); }
+};
+$('#addCatalog').onclick = async () => {
+  try { await api('/api/apps/add', { name: $('#catalog').value }); toast('Lägger till'); } catch (e) { toast(e.message, true); }
+};
+refresh(); setInterval(refresh, 1000);
+</script>
+</body>
+</html>

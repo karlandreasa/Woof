@@ -1,28 +1,35 @@
-//! Konfigurationen i /etc/woof/seats.toml.
+//! Konfigurationen i /etc/woof/seats.toml. Ändras för hand eller via webbgränssnittet.
 
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
     pub wolf: WolfConfig,
+    #[serde(default)]
+    pub desktop: DesktopConfig,
+    #[serde(default)]
+    pub web: WebConfig,
     #[serde(default, rename = "seat")]
     pub seats: Vec<SeatConfig>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WolfConfig {
     /// Wolfs API-socket på värden.
     #[serde(default = "default_socket")]
     pub socket: String,
-    /// Wolf-appen som startas på en plats om platsen inte anger något annat.
+    /// Wolfs konfigurationsfil på värden (för platsernas fasta klienter).
+    #[serde(default = "default_wolf_config")]
+    pub config_file: String,
+    /// Appen som startas på en plats om platsen inte anger något annat (titel i Wolf).
     #[serde(default = "default_app")]
     pub app: String,
-    /// Katalog (delad med Wolf-containern) där bildsocketarna skapas.
+    /// Katalog (delad med Wolf-containern) där bild- och ljudsocketar skapas.
     #[serde(default = "default_socket_dir")]
     pub socket_dir: String,
     #[serde(default = "default_video_port")]
@@ -35,6 +42,7 @@ impl Default for WolfConfig {
     fn default() -> Self {
         Self {
             socket: default_socket(),
+            config_file: default_wolf_config(),
             app: default_app(),
             socket_dir: default_socket_dir(),
             video_port: default_video_port(),
@@ -43,11 +51,92 @@ impl Default for WolfConfig {
     }
 }
 
+/// Gäller alla skrivbord, både lokala platser och Moonlight.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopConfig {
+    /// Tangentbordslayout (xkb), t.ex. "se", "us", "no".
+    #[serde(default = "default_keyboard")]
+    pub keyboard: String,
+    /// Variant (xkb), t.ex. "nodeadkeys". Tomt = standard.
+    #[serde(default)]
+    pub keyboard_variant: String,
+    /// Språk, t.ex. "sv_SE.UTF-8".
+    #[serde(default = "default_language")]
+    pub language: String,
+    /// Sätt ljudkort med flera HDMI/DP-utgångar i "pro-audio"-läge, så att flera
+    /// skärmar kan spela ljud samtidigt (behövs oftast med flera platser på samma grafikkort).
+    #[serde(default)]
+    pub hdmi_pro_audio: bool,
+}
+
+impl Default for DesktopConfig {
+    fn default() -> Self {
+        Self {
+            keyboard: default_keyboard(),
+            keyboard_variant: String::new(),
+            language: default_language(),
+            hdmi_pro_audio: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebConfig {
+    /// Adress för webbgränssnittet. Tom sträng stänger av det.
+    #[serde(default = "default_listen")]
+    pub listen: String,
+    /// Fil med lösenordet (användarnamn "woof"). Skapas automatiskt.
+    #[serde(default = "default_password_file")]
+    pub password_file: String,
+}
+
+impl Default for WebConfig {
+    fn default() -> Self {
+        Self {
+            listen: default_listen(),
+            password_file: default_password_file(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SeatConfig {
+    /// Platsens namn, t.ex. "plats1". Bara bokstäver, siffror, - och _.
+    pub name: String,
+    /// Skärmens namn i Sway (t.ex. "HDMI-A-1"), eller "*" för första lediga skärm.
+    #[serde(default = "default_output")]
+    pub output: String,
+    #[serde(default = "default_width")]
+    pub width: u32,
+    #[serde(default = "default_height")]
+    pub height: u32,
+    #[serde(default = "default_refresh")]
+    pub refresh: u32,
+    /// Wolf-app för just den här platsen (annars [wolf].app).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    /// Ljudutgång (PipeWire/Pulse-namn). Tom = automatiskt (skärmens HDMI/DP-ljud om möjligt).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub audio_sink: String,
+    /// Regler för vilka enheter som hör till platsen.
+    #[serde(default)]
+    pub devices: Vec<String>,
+    /// Platsen får alla enheter som ingen regel pekar ut ("admin-skrivbordet").
+    #[serde(default)]
+    pub default: bool,
+}
+
 fn default_socket() -> String {
     "/run/wolf/wolf.sock".into()
 }
+fn default_wolf_config() -> String {
+    "/var/lib/woof/wolf/cfg/config.toml".into()
+}
 fn default_app() -> String {
-    "Desktop (xfce)".into()
+    "Skrivbord".into()
 }
 fn default_socket_dir() -> String {
     "/run/woof".into()
@@ -58,32 +147,18 @@ fn default_video_port() -> u16 {
 fn default_audio_port() -> u16 {
     48200
 }
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SeatConfig {
-    /// Platsens namn, t.ex. "plats1". Bara bokstäver, siffror, - och _.
-    pub name: String,
-    /// Skärmens namn i Sway (t.ex. "HDMI-A-1", se `woof-seatd list`),
-    /// eller "*" för första lediga skärm.
-    #[serde(default = "default_output")]
-    pub output: String,
-    #[serde(default = "default_width")]
-    pub width: u32,
-    #[serde(default = "default_height")]
-    pub height: u32,
-    #[serde(default = "default_refresh")]
-    pub refresh: u32,
-    /// Wolf-app för just den här platsen (annars [wolf].app).
-    pub app: Option<String>,
-    /// Regler för vilka enheter som hör till platsen (se seats.toml).
-    #[serde(default)]
-    pub devices: Vec<String>,
-    /// Platsen får alla tangentbord och möss som ingen regel pekar ut.
-    #[serde(default)]
-    pub default: bool,
+fn default_keyboard() -> String {
+    "se".into()
 }
-
+fn default_language() -> String {
+    "sv_SE.UTF-8".into()
+}
+fn default_listen() -> String {
+    "0.0.0.0:8090".into()
+}
+fn default_password_file() -> String {
+    "/var/lib/woof/web-password".into()
+}
 fn default_output() -> String {
     "*".into()
 }
@@ -97,21 +172,56 @@ fn default_refresh() -> u32 {
     60
 }
 
+impl SeatConfig {
+    pub fn new_default(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            output: default_output(),
+            width: default_width(),
+            height: default_height(),
+            refresh: default_refresh(),
+            app: None,
+            audio_sink: String::new(),
+            devices: vec![],
+            default: true,
+        }
+    }
+}
+
 impl Config {
+    /// Läser konfigurationen. Saknas filen används standard: en plats som får allt.
     pub fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("kunde inte läsa {}", path.display()))?;
-        let cfg: Config =
-            toml::from_str(&text).with_context(|| format!("fel i {}", path.display()))?;
+        let mut cfg: Config = if path.exists() {
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("kunde inte läsa {}", path.display()))?;
+            toml::from_str(&text).with_context(|| format!("fel i {}", path.display()))?
+        } else {
+            Config::default()
+        };
+        if cfg.seats.is_empty() {
+            cfg.seats.push(SeatConfig::new_default("plats1"));
+        }
         cfg.validate()?;
         Ok(cfg)
     }
 
-    fn validate(&self) -> Result<()> {
+    pub fn save(&self, path: &Path) -> Result<()> {
+        self.validate()?;
+        let header = "# Woof: platser och inställningar. Ändras enklast i webbgränssnittet.\n\
+                      # Efter handändringar: sudo systemctl restart woof-seatd\n\n";
+        let text = format!("{header}{}", toml::to_string_pretty(self)?);
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<()> {
         let mut names = std::collections::HashSet::new();
         for s in &self.seats {
             anyhow::ensure!(
                 !s.name.is_empty()
+                    && s.name.len() <= 32
                     && s.name
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
@@ -123,6 +233,16 @@ impl Config {
                 "platsnamnet '{}' finns två gånger",
                 s.name
             );
+            anyhow::ensure!(
+                (320..=7680).contains(&s.width)
+                    && (200..=4320).contains(&s.height)
+                    && (24..=240).contains(&s.refresh),
+                "plats '{}': orimlig upplösning {}x{}@{}",
+                s.name,
+                s.width,
+                s.height,
+                s.refresh
+            );
             for rule in &s.devices {
                 crate::input::Rule::parse(rule).with_context(|| {
                     format!("plats '{}': ogiltig enhetsregel '{}'", s.name, rule)
@@ -131,8 +251,79 @@ impl Config {
         }
         anyhow::ensure!(
             self.seats.iter().filter(|s| s.default).count() <= 1,
-            "högst en plats får ha default = true"
+            "högst en plats får vara admin-skrivbord (default = true)"
         );
+        let ok_token = |s: &str| {
+            s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_-.@,".contains(c))
+        };
+        anyhow::ensure!(
+            ok_token(&self.desktop.keyboard),
+            "ogiltig tangentbordslayout"
+        );
+        anyhow::ensure!(
+            ok_token(&self.desktop.keyboard_variant),
+            "ogiltig tangentbordsvariant"
+        );
+        anyhow::ensure!(ok_token(&self.desktop.language), "ogiltigt språk");
         Ok(())
+    }
+
+    /// Miljövariabler för språk och tangentbord, till appcontainrar och Wolf.
+    pub fn locale_env(&self) -> Vec<String> {
+        let d = &self.desktop;
+        let mut env = vec![
+            format!("XKB_DEFAULT_LAYOUT={}", d.keyboard),
+            format!("LANG={}", d.language),
+            format!("LC_ALL={}", d.language),
+        ];
+        if let Some(lang) = d.language.split(['.', '@']).next() {
+            env.push(format!("LANGUAGE={lang}"));
+        }
+        if !d.keyboard_variant.is_empty() {
+            env.push(format!("XKB_DEFAULT_VARIANT={}", d.keyboard_variant));
+        }
+        env
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_swedish_with_one_admin_seat() {
+        let cfg = Config::load(Path::new("/finns/inte.toml")).unwrap();
+        assert_eq!(cfg.desktop.keyboard, "se");
+        assert_eq!(cfg.desktop.language, "sv_SE.UTF-8");
+        assert_eq!(cfg.seats.len(), 1);
+        assert!(cfg.seats[0].default);
+        assert!(cfg.locale_env().contains(&"LANGUAGE=sv_SE".to_string()));
+    }
+
+    #[test]
+    fn roundtrip() {
+        let mut cfg = Config::load(Path::new("/finns/inte.toml")).unwrap();
+        cfg.seats.push(SeatConfig {
+            name: "plats2".into(),
+            output: "DP-2".into(),
+            default: false,
+            devices: vec!["usb:046d:c52b".into()],
+            ..SeatConfig::new_default("x")
+        });
+        let dir = std::env::temp_dir().join(format!("woof-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("seats.toml");
+        cfg.save(&p).unwrap();
+        let back = Config::load(&p).unwrap();
+        assert_eq!(back.seats, cfg.seats);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rejects_bad_values() {
+        let mut cfg = Config::load(Path::new("/finns/inte.toml")).unwrap();
+        cfg.desktop.keyboard = "se; rm -rf /".into();
+        assert!(cfg.validate().is_err());
     }
 }

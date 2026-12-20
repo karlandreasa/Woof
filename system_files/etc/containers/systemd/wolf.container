@@ -4,7 +4,8 @@
 [Unit]
 Description=Wolf / Games On Whales (Woof)
 Requires=network-online.target podman.socket woof-prepare.service
-After=network-online.target podman.socket woof-prepare.service
+Wants=woof-network.service
+After=network-online.target podman.socket woof-prepare.service woof-network.service
 
 [Service]
 TimeoutStartSec=900

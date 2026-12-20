@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <service>
-  <short>Woof (Wolf/Moonlight)</short>
+  <short>Woof (Wolf/Moonlight + webbgränssnitt)</short>
   <description>Portar som Moonlight-klienter behöver för att nå Wolf.</description>
   <port protocol="tcp" port="47984"/>
   <port protocol="tcp" port="47989"/>
   <port protocol="tcp" port="48010"/>
+  <port protocol="tcp" port="8090"/>
   <port protocol="udp" port="47999"/>
   <port protocol="udp" port="48100"/>
   <port protocol="udp" port="48200"/>
