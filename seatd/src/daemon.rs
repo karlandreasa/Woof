@@ -26,11 +26,32 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const WOOF_IMAGE_PREFIX: &str = "ghcr.io/karlandreasa/woof-";
-const APPS_MARKER: &str = "/var/lib/woof/moonlight-apps-initialized";
-const LOBBY_STATE: &str = "/var/lib/woof/lobbies.json";
-const NETWORK_ENV: &str = "/run/woof/network.env";
-const WOLF_ENV: &str = "/run/woof/wolf.env";
 const DEV_SEATD: &str = "/usr/libexec/woof/dev-seatd";
+
+/// Woofs beständiga data (kan ändras med WOOF_STATE_DIR, används av testerna).
+fn state_dir() -> PathBuf {
+    std::env::var("WOOF_STATE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| "/var/lib/woof".into())
+}
+/// Woofs körtidsfiler (kan ändras med WOOF_RUN_DIR, används av testerna).
+fn run_dir() -> PathBuf {
+    std::env::var("WOOF_RUN_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| "/run/woof".into())
+}
+fn apps_marker() -> PathBuf {
+    state_dir().join("moonlight-apps-initialized")
+}
+fn lobby_state_file() -> PathBuf {
+    state_dir().join("lobbies.json")
+}
+fn network_env() -> PathBuf {
+    run_dir().join("network.env")
+}
+fn wolf_env() -> PathBuf {
+    run_dir().join("wolf.env")
+}
 
 /// Kommandon från webbgränssnittet.
 pub enum WebCommand {
@@ -132,10 +153,10 @@ pub struct Daemon {
 }
 
 pub fn network_mode() -> String {
-    read_env(NETWORK_ENV, "WOOF_NETWORK").unwrap_or_else(|| "podman".into())
+    read_env(&network_env(), "WOOF_NETWORK").unwrap_or_else(|| "podman".into())
 }
 
-fn read_env(file: &str, key: &str) -> Option<String> {
+fn read_env(file: &Path, key: &str) -> Option<String> {
     std::fs::read_to_string(file).ok().and_then(|t| {
         t.lines()
             .find_map(|l| {
@@ -201,7 +222,7 @@ impl Daemon {
 
     pub fn run(mut self) -> Result<()> {
         std::fs::create_dir_all(&self.cfg.wolf.socket_dir).ok();
-        std::fs::create_dir_all("/var/lib/woof").ok();
+        std::fs::create_dir_all(state_dir()).ok();
         self.prepare_wolf()?;
         if let Err(e) = self.ensure_moonlight_apps() {
             self.note(format!("kunde inte lägga upp Woofs Moonlight-appar: {e:#}"));
@@ -307,13 +328,13 @@ impl Daemon {
 
     /// Första gången: lägg upp "Skrivbord" (XFCE) och "Steam Big Picture" med Woofs avbildningar.
     fn ensure_moonlight_apps(&mut self) -> Result<()> {
-        if Path::new(APPS_MARKER).exists() {
+        if apps_marker().exists() {
             return Ok(());
         }
         for kind in ["desktop", "steam"] {
             self.add_woof_app(kind)?;
         }
-        std::fs::write(APPS_MARKER, "")?;
+        std::fs::write(apps_marker(), "")?;
         Ok(())
     }
 
@@ -694,7 +715,7 @@ impl Daemon {
     }
 
     fn lobby_state() -> HashMap<String, (String, String)> {
-        std::fs::read_to_string(LOBBY_STATE)
+        std::fs::read_to_string(lobby_state_file())
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default()
@@ -704,7 +725,7 @@ impl Daemon {
         let mut st = Self::lobby_state();
         st.insert(seat.into(), (id.into(), key.into()));
         let _ = std::fs::write(
-            LOBBY_STATE,
+            lobby_state_file(),
             serde_json::to_string_pretty(&st).unwrap_or_default(),
         );
     }
@@ -713,7 +734,7 @@ impl Daemon {
         let mut st = Self::lobby_state();
         st.remove(seat);
         let _ = std::fs::write(
-            LOBBY_STATE,
+            lobby_state_file(),
             serde_json::to_string_pretty(&st).unwrap_or_default(),
         );
     }
@@ -757,8 +778,8 @@ impl Daemon {
         }
         self.customize_runner(&mut runner, Some(&wolf::seat_mac(&name)))?;
 
-        let render =
-            read_env(WOLF_ENV, "WOLF_RENDER_NODE").unwrap_or_else(|| "/dev/dri/renderD128".into());
+        let render = read_env(&wolf_env(), "WOLF_RENDER_NODE")
+            .unwrap_or_else(|| "/dev/dri/renderD128".into());
         let mut req = json!({
             "profile_id": wolf::MOONLIGHT_PROFILE,
             "name": format!("Woof: {name}"),
@@ -1451,7 +1472,7 @@ impl Daemon {
             "storage": self.cfg.storage,
             "dedup_status": self.dedup_status,
             "network": network_mode(),
-            "wol_mac": read_env(NETWORK_ENV, "WOOF_WOL_MAC"),
+            "wol_mac": read_env(&network_env(), "WOOF_WOL_MAC"),
             "moonlight_apps": apps,
             "catalog": catalog,
             "clients": clients,

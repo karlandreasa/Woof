@@ -10,6 +10,7 @@ USB-SSD och startar på vilken dator som helst, eller i en Proxmox-VM med eget g
 
 > **Status: fas 1, ej provkörd på riktig hårdvara än.** Se [Kända begränsningar](#kända-begränsningar).
 > Beslut, status och nästa steg finns i [docs/ARBETSLOGG.md](docs/ARBETSLOGG.md).
+> Utvecklare och AI-assistenter: läs [AGENTS.md](AGENTS.md); Wolfs API beskrivs i [docs/WOLF-API.md](docs/WOLF-API.md).
 
 ## Vad som ingår
 

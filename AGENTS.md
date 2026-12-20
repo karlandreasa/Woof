@@ -1,0 +1,45 @@
+# Instruktioner för AI-assistenter och utvecklare
+
+Det här är Woof – Wolf but tamed (SERVAND.se). Läs i den här ordningen innan du gör något:
+
+1. `docs/ARBETSLOGG.md` – mål, beslut och varför, status, nästa steg.
+2. `README.md` – vad Woof är och hur det installeras och används.
+3. `docs/WOLF-API.md` – Wolfs API och de egenheter Woof bygger på.
+
+## Arbetssätt
+
+- **Språk:** svenska i kod, kommentarer, loggmeddelanden, webbgränssnitt och dokumentation.
+- **Fråga först:** när något är oklart, kom med förslag och fråga innan du ändrar kod.
+  Lägg inte till egna funktioner utöver det som efterfrågats – föreslå dem i stället.
+- **Publicerat material:** krediteras SERVAND.se. Kontaktadress är support@servand.se
+  (aldrig en personlig adress).
+- **Arbetsloggen:** uppdatera `docs/ARBETSLOGG.md` i slutet av varje arbetsrunda: status,
+  nästa steg, nya beslut och en rad i tabellen "Rundor".
+- **Var ärlig om vad som är testat.** Inget i Woof är provkört på riktig hårdvara förrän
+  arbetsloggen säger det.
+- Committa och pusha till `main` när Andreas bett om det; inga PR:er behövs.
+
+## Struktur
+
+| Sökväg | Innehåll |
+|---|---|
+| `Containerfile`, `build_files/build.sh` | Systemavbildningen (bootc, Fedora/uBlue + Nvidia). |
+| `system_files/` | Filer som kopieras till `/` i avbildningen (tjänster, Quadlet för Wolf, Sway, konfiguration). |
+| `seatd/` | `woof-seatd` i Rust: platser, enheter, ljud, ström, uppdateringar, dedup, webbgränssnitt (`seatd/web/index.html`). |
+| `apps/` | Appavbildningarna `woof-xfce` och `woof-steam`. |
+| `install-to-ssd.sh` | Installation till USB-SSD. |
+| `disk_config/` | qcow2- och ISO-bygge. |
+| `.github/workflows/` | Byggen: system, appar, snabbtest av seatd, diskavbildningar. |
+
+## Bygga och testa
+
+```bash
+cd seatd
+cargo fmt && cargo clippy --release && cargo test --release   # enhetstester
+cargo build --release && tests/run-integration.sh            # mot låtsas-Wolf och låtsas-Sway
+shellcheck -S warning ../system_files/usr/libexec/woof/* ../build_files/build.sh ../install-to-ssd.sh
+```
+
+Integrationstestet behöver bara Python 3.11+ och curl (ingen GPU, ingen riktig Wolf).
+Systemavbildningen byggs i GitHub Actions; den går inte att starta i en vanlig
+utvecklingsmiljö utan grafikkort.

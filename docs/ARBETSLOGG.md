@@ -52,6 +52,13 @@ Senast uppdaterad: 2026-12-21
 - **Inte testat:** något på riktig hårdvara. Mest troligt att behöva justeras: JSON mot Wolfs
   API, visarens bildformat, lobby-anslutningen, ljudet och nätverket (macvlan/shim/DHCP).
 - Webbgränssnitt: port 8090, standardinloggning `admin` / `JesusRules!` (ändras i GUI).
+- **Testa själv:** `seatd/tests/run-integration.sh` (efter `cargo build --release`) kör
+  integrationstesterna mot låtsas-Wolf (`seatd/tests/mock_wolf.py`) och låtsas-Sway
+  (`seatd/tests/fake-swaymsg`); körs även i GitHub Actions. Miljövariablerna
+  `WOOF_STATE_DIR` och `WOOF_RUN_DIR` flyttar woof-seatds filer från `/var/lib/woof` och
+  `/run/woof`.
+- **Wolfs API:** egenheter och fält som Woof bygger på finns i `docs/WOLF-API.md`.
+- **För AI-assistenter:** `AGENTS.md` beskriver arbetssätt, struktur och hur man testar.
 
 ## Nästa runda (beställt, inte påbörjat)
 
@@ -86,3 +93,4 @@ Se README → "Kända begränsningar".
 | 2026-12-20 | Prototyp: bootc-avbildning, woof-seatd (bild + inmatning till lokala skärmar). |
 | 2026-12-20 | Fas 1: webbgränssnitt, ljud, handkontroller, sparad hemkatalog, svenska, eget nätverk, Ctrl+Alt+Del, appavbildningar. |
 | 2026-12-21 | Lobbies (lokalt + Moonlight), utan skärm, PIN, parning och inloggning i GUI, ström/WoL, uppdateringar, dedup, snabbtest. |
+| 2026-12-21 | Dokumentation för fortsatt arbete: AGENTS.md, docs/WOLF-API.md, integrationstester i repot och i CI. |

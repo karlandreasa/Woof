@@ -21,13 +21,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Build (musl, statisk)
+      - name: Test och bygg (musl, statisk)
         working-directory: seatd
         run: |
           set -euxo pipefail
           rustup target add x86_64-unknown-linux-musl
           sudo apt-get update -y && sudo apt-get install -y musl-tools
           cargo test --release --locked
+          cargo build --release --locked
+          tests/run-integration.sh
           cargo build --release --locked --target x86_64-unknown-linux-musl
           strip target/x86_64-unknown-linux-musl/release/woof-seatd
           cp target/x86_64-unknown-linux-musl/release/woof-seatd ../woof-seatd

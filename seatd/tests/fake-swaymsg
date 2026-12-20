@@ -1,0 +1,9 @@
+#!/bin/bash
+# Låtsas-swaymsg för integrationstester: två skärmar, loggar alla kommandon.
+echo "swaymsg $*" >> "${FAKE_SWAY_LOG:-/dev/null}"
+case "$*" in
+  "-t get_version") echo '{"human_readable":"1.10"}';;
+  "-t get_outputs -r") echo '[{"name":"HDMI-A-1","make":"Dell","model":"U2720Q","serial":"X1","current_mode":{"width":3840,"height":2160}},{"name":"DP-2","make":"LG","model":"27GL","serial":"Y2","current_mode":{"width":2560,"height":1440}}]';;
+  "-t get_tree -r") echo '{"type":"root","nodes":[{"type":"output","nodes":[{"type":"workspace","name":"woof-plats1","nodes":[{"pid":1}]},{"type":"workspace","name":"woof-plats2","nodes":[{"pid":2}]}]}]}';;
+  *) echo '[{"success":true}]';;
+esac
