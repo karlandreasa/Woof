@@ -43,3 +43,11 @@ shellcheck -S warning ../system_files/usr/libexec/woof/* ../build_files/build.sh
 Integrationstestet behöver bara Python 3.11+ och curl (ingen GPU, ingen riktig Wolf).
 Systemavbildningen byggs i GitHub Actions; den går inte att starta i en vanlig
 utvecklingsmiljö utan grafikkort.
+
+## Byggen i GitHub Actions
+
+- *Build container image* (systemet) byggs vid push till `main` och varje natt, men **inte**
+  när bara `*.md`, `docs/**` eller `seatd/tests/**` ändrats (`paths-ignore` i `build.yml`).
+  Lägger du till nya filtyper som inte påverkar systemet: lägg till dem där också.
+- *Build seatd (dev)* körs vid ändringar i `seatd/**` (inklusive testerna).
+- *Build app images* körs vid ändringar i `apps/**` och varje måndag.

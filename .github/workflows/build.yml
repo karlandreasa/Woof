@@ -9,8 +9,10 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - '**/README.md'
+    paths-ignore:  # bygg inte om systemet när bara dokumentation eller tester ändras
+      - '**.md'
+      - 'docs/**'
+      - 'seatd/tests/**'
   workflow_dispatch:
 
 env:

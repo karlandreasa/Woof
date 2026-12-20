@@ -41,6 +41,7 @@ Senast uppdaterad: 2026-12-21
 | Egna appavbildningar `woof-xfce`, `woof-steam` | Fedoras containrar saknar översättningar (`%_install_langs`); lägger till språk, xfce4-taskmanager, Alt+Tab/Ctrl+Shift+Esc i Steam Big Picture (Sway config.d). |
 | Uppdateringar sköts av woof-seatd | `bootc upgrade` + `podman auto-update` + pull av appavbildningar, i tidsfönster, bara om ingen använt datorn på 30 min. Basens egna auto-uppdateringar avstängda. |
 | Dedup: btrfs + zstd + bees | Installationen (`install-to-ssd.sh`) och qcow2 formaterar btrfs. bees styrs av woof-seatd (`beesd@<UUID>`). |
+| Systembygget hoppar över ändringar i `*.md`, `docs/**`, `seatd/tests/**` | Ändringar i dokumentation och tester ska inte ge en ny systemavbildning (och därmed en uppdatering) i onödan. |
 | Snabbtest | *Build seatd (dev)* bygger statisk musl-binär som release `seatd-dev`; `/usr/libexec/woof/dev-seatd` installerar via `bootc usr-overlay` (till omstart). |
 
 ## Status
@@ -94,3 +95,4 @@ Se README → "Kända begränsningar".
 | 2026-12-20 | Fas 1: webbgränssnitt, ljud, handkontroller, sparad hemkatalog, svenska, eget nätverk, Ctrl+Alt+Del, appavbildningar. |
 | 2026-12-21 | Lobbies (lokalt + Moonlight), utan skärm, PIN, parning och inloggning i GUI, ström/WoL, uppdateringar, dedup, snabbtest. |
 | 2026-12-21 | Dokumentation för fortsatt arbete: AGENTS.md, docs/WOLF-API.md, integrationstester i repot och i CI. |
+| 2026-12-21 | Systembygget körs inte längre vid ändringar i bara dokumentation och tester. |
