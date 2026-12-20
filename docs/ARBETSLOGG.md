@@ -72,6 +72,9 @@ Senast uppdaterad: 2026-12-21
 3. **Val av kodningskort för Moonlight** (`WOLF_ENCODER_NODE`), t.ex. Intel QuickSync.
 4. **Visa VRAM/RAM-användning** och varna när det börjar bli fullt.
 5. Ev. välja Sways huvudkort (`WLR_DRM_DEVICES`) automatiskt efter var skärmarna sitter.
+6. **Ta bort support@servand.se** ur README och AGENTS.md (behövs inte av licensskäl –
+   Apache-2.0 kräver ingen kontaktadress). SERVAND.se står kvar som upphov. Lägg inte till
+   adressen i nya filer om den inte specifikt behövs av licensskäl.
 
 ## Idéer för senare (inte beställda)
 
