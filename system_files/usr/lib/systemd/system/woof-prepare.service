@@ -1,0 +1,15 @@
+[Unit]
+Description=Woof: anpassa Wolf till datorns grafikkort
+Wants=network-online.target
+After=network-online.target podman.socket systemd-udev-settle.service
+Before=wolf.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Första gången på en Nvidia-dator byggs drivrutinsvolymen, det kan ta en stund.
+TimeoutStartSec=1800
+ExecStart=/usr/libexec/woof/prepare.sh
+
+[Install]
+WantedBy=multi-user.target

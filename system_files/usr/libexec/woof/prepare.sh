@@ -1,0 +1,66 @@
+#!/bin/bash
+# Körs vid varje start, före Wolf. Anpassar Wolf till just den här datorns grafikkort,
+# så att samma disk fungerar på olika datorer.
+set -euo pipefail
+
+ENV_FILE=/run/woof/wolf.env
+STATE=/var/lib/woof
+mkdir -p /run/woof /run/wolf "$STATE/wolf"
+chmod 1777 /run/woof
+
+log() { echo "woof-prepare: $*"; }
+
+# --- Render node: Nvidia om det finns, annars första grafikkortet ------------
+render_node=""
+fallback=""
+for n in /sys/class/drm/renderD*; do
+    [[ -e "$n" ]] || continue
+    drv="$(basename "$(readlink -f "$n/device/driver")")"
+    dev="/dev/dri/$(basename "$n")"
+    log "hittade $dev ($drv)"
+    [[ -z "$fallback" ]] && fallback="$dev"
+    if [[ "$drv" == "nvidia" && -z "$render_node" ]]; then
+        render_node="$dev"
+    fi
+done
+render_node="${render_node:-$fallback}"
+
+{
+    echo "# Genererad av woof-prepare $(date -Is)"
+    [[ -n "$render_node" ]] && echo "WOLF_RENDER_NODE=$render_node"
+} > "$ENV_FILE"
+
+if [[ -z "$render_node" ]]; then
+    log "VARNING: inget grafikkort hittades. Wolf kommer att använda mjukvarukodning."
+fi
+
+# --- Nvidia: drivrutinsvolymen måste matcha den laddade drivrutinen -----------
+if [[ -r /sys/module/nvidia/version ]]; then
+    ver="$(cat /sys/module/nvidia/version)"
+    log "Nvidia-drivrutin $ver"
+
+    # Se till att alla /dev/nvidia*-enheter finns (behövs innan Wolf startar).
+    nvidia-smi -L >/dev/null 2>&1 || true
+    nvidia-modprobe -u -c 0 >/dev/null 2>&1 || true
+
+    if [[ "$(cat "$STATE/nvidia-driver-vol.version" 2>/dev/null)" == "$ver" ]] \
+        && podman volume exists nvidia-driver-vol; then
+        log "drivrutinsvolymen är aktuell"
+    else
+        log "bygger drivrutinsvolym för $ver (tar några minuter första gången)"
+        podman volume rm -f nvidia-driver-vol >/dev/null 2>&1 || true
+        podman build -t "localhost/woof/nvidia-driver:$ver" \
+            -f /usr/share/woof/nvidia-driver.Dockerfile \
+            --build-arg "NV_VERSION=$ver" /usr/share/woof
+        cid="$(podman create --mount source=nvidia-driver-vol,destination=/usr/nvidia \
+            "localhost/woof/nvidia-driver:$ver" sh)"
+        # Med Podman fylls volymen först när containern startas.
+        podman start --attach "$cid" >/dev/null || true
+        podman rm -f "$cid" >/dev/null 2>&1 || true
+        echo "$ver" > "$STATE/nvidia-driver-vol.version"
+        log "drivrutinsvolymen klar"
+    fi
+    echo "NVIDIA_DRIVER_VOLUME_NAME=nvidia-driver-vol" >> "$ENV_FILE"
+fi
+
+log "klar: $(tr '\n' ' ' < "$ENV_FILE")"

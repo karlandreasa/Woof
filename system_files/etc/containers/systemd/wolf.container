@@ -1,0 +1,53 @@
+# Wolf (Games on Whales) som systemtjänst via Podman Quadlet.
+# Bygger på Wolfs officiella exempel (docs: Quickstart -> Podman Quadlets) med Woofs tillägg.
+
+[Unit]
+Description=Wolf / Games On Whales (Woof)
+Requires=network-online.target podman.socket woof-prepare.service
+After=network-online.target podman.socket woof-prepare.service
+
+[Service]
+TimeoutStartSec=900
+ExecStartPre=-/usr/bin/podman rm --force WolfPulseAudio
+Restart=on-failure
+RestartSec=5
+StartLimitBurst=5
+
+[Container]
+AutoUpdate=registry
+ContainerName=%p
+HostName=%p
+Image=ghcr.io/games-on-whales/wolf:stable
+Network=host
+SecurityLabelDisable=true
+PodmanArgs=--ipc=host --device-cgroup-rule "c 13:* rmw"
+AddDevice=/dev/dri
+AddDevice=/dev/uinput
+AddDevice=/dev/uhid
+# Nvidia: ett inledande "-" betyder att enheten bara läggs till om den finns,
+# så samma fil fungerar på AMD/Intel.
+AddDevice=-/dev/nvidia-uvm
+AddDevice=-/dev/nvidia-uvm-tools
+AddDevice=-/dev/nvidia-caps/nvidia-cap1
+AddDevice=-/dev/nvidia-caps/nvidia-cap2
+AddDevice=-/dev/nvidiactl
+AddDevice=-/dev/nvidia0
+AddDevice=-/dev/nvidia-modeset
+Volume=nvidia-driver-vol:/usr/nvidia
+Volume=/dev/:/dev/:rw
+Volume=/run/udev:/run/udev:rw
+Volume=/var/lib/woof/wolf:/etc/wolf:z
+Volume=/run/podman/podman.sock:/var/run/docker.sock:ro
+# Woof: API-socketen och bildsocketarna delas med woof-seatd på värden.
+Volume=/run/wolf:/var/run/wolf:rw
+Volume=/run/woof:/run/woof:rw
+Environment=WOLF_SOCKET_PATH=/var/run/wolf/wolf.sock
+Environment=WOLF_STOP_CONTAINER_ON_EXIT=TRUE
+Environment=HOST_APPS_STATE_FOLDER=/var/lib/woof/wolf
+# Lokala skärmar behöver okodade bildrutor i vanligt minne (se README, "Kända begränsningar").
+Environment=WOLF_USE_ZERO_COPY=FALSE
+# WOLF_RENDER_NODE och NVIDIA_DRIVER_VOLUME_NAME sätts av woof-prepare utifrån datorns grafikkort.
+EnvironmentFile=/run/woof/wolf.env
+
+[Install]
+WantedBy=multi-user.target

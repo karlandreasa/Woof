@@ -1,0 +1,18 @@
+#!/bin/bash
+# Startar värdens Sway (osynlig: bara svart bakgrund och platsernas helskärmsfönster).
+# Körs av woof-sway.service som användaren "woof".
+
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=sway
+
+# Ingen fungerande GPU (t.ex. VM utan genomkopplat grafikkort): mjukvarurendering.
+if ! ls /dev/dri/card* >/dev/null 2>&1; then
+    export WLR_RENDERER=pixman
+    export WLR_NO_HARDWARE_CURSORS=1
+fi
+# Nvidias drivrutin kräver detta på vissa versioner av wlroots.
+if [[ -d /sys/module/nvidia ]]; then
+    export WLR_NO_HARDWARE_CURSORS=1
+fi
+
+exec sway --unsupported-gpu -c /usr/share/woof/sway.config
