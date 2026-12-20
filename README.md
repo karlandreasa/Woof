@@ -2,8 +2,8 @@
 
 Woof gör en vanlig dator till flera separata skrivbord: varje skärm får ett eget
 [Wolf](https://github.com/games-on-whales/wolf)-skrivbord (XFCE i en container) med egna
-tangentbord, möss, handkontroller och eget ljud. Samma skrivbord, och Steam Big Picture,
-nås också via Moonlight. Allt styrs från ett webbgränssnitt.
+tangentbord, möss, handkontroller och eget ljud. Varje skrivbord kan visas lokalt, via
+Moonlight eller båda samtidigt. Allt styrs från ett webbgränssnitt.
 
 Woof är en bootc-avbildning (Fedora från Universal Blue + Nvidia) som installeras på en
 USB-SSD och startar på vilken dator som helst, eller i en Proxmox-VM med eget grafikkort.
@@ -12,67 +12,79 @@ USB-SSD och startar på vilken dator som helst, eller i en Proxmox-VM med eget g
 
 ## Vad som ingår
 
-- **Ett skrivbord per skärm** med vanliga fönster: flytta, ändra storlek, maximera, minimera, Alt+Tab.
-- **Admin-skrivbordet** startar automatiskt på första skärmen och får alla enheter som inte
-  är kopplade till någon annan plats.
-- **Enheter kopplas i webbgränssnittet** utan omstart, antingen per enhet (följer med mellan
-  datorer) eller per USB-port. Rör musen eller tryck på en tangent så lyser enheten.
+- **Ett skrivbord per plats** med vanliga fönster: flytta, ändra storlek, maximera, minimera, Alt+Tab.
+- **Lokalt, via Moonlight eller båda.** Skrivbordet körs alltid; den lokala skärmen kan slås
+  av och på i farten utan att skrivbordet stängs, och Moonlight-klienter kan hoppa in i samma
+  skrivbord (och kopplas från i webbgränssnittet).
+- **Utan skärm**: platser som saknar skärm körs ändå och nås via Moonlight. Datorn kan alltså
+  startas helt utan skärm.
+- **Admin-skrivbordet** startar på första skärmen och får alla enheter som inte är kopplade
+  till någon annan plats.
+- **Enheter kopplas i webbgränssnittet** utan omstart, per enhet (följer med mellan datorer)
+  eller per USB-port. Rör musen eller tryck på en tangent så lyser enheten.
 - **Ljud** till skärmens HDMI/DP-ljud (eller valfri utgång) per plats.
 - **Handkontroller** per plats (emuleras som Xbox-kontroller).
-- **Hemkatalogen sparas** per plats mellan omstarter.
-- **Svenska som standard** (tangentbord och språk), ändras i webbgränssnittet och gäller alla
-  skrivbord, även via Moonlight.
-- **Moonlight**: "Skrivbord" och "Steam Big Picture" finns färdiga. Appar läggs till och tas
-  bort i webbgränssnittet.
-- **Eget nätverk**: på kabel får varje skrivbord egen MAC- och IP-adress i ditt nätverk
-  (LAN-spel, skrivare och mDNS fungerar), och kan prata med värden. På wifi delar
-  skrivborden värdens adress (NAT).
-- **Ctrl+Alt+Del** på en plats öppnar aktivitetshanteraren; två gånger inom 5 sekunder
-  startar om bara den platsen.
+- **Hemkatalogen sparas** per plats.
+- **Svenska som standard** (tangentbord och språk), gäller alla skrivbord.
+- **Moonlight**: parning med PIN i webbgränssnittet; "Skrivbord" och "Steam Big Picture"
+  finns färdiga; appar läggs till och tas bort i webbgränssnittet.
+- **Eget nätverk**: på kabel får varje skrivbord egen MAC- och IP-adress (LAN-spel, skrivare,
+  mDNS) och kan prata med värden. På wifi delar skrivborden värdens adress (NAT).
+- **Ström**: skärmen släcks efter en stunds inaktivitet och tänds vid inmatning; valbart
+  viloläge när ingen använder datorn; Wake-on-LAN.
+- **Uppdateringar** av system, Woof, Wolf och skrivbord, automatiskt nattetid (bara när ingen
+  använder datorn) eller med knappar i webbgränssnittet.
+- **Dedup och komprimering** (btrfs + bees): samma spel på flera platser tar plats en gång.
+- **Ctrl+Alt+Del** öppnar aktivitetshanteraren; två gånger inom 5 s startar om bara den platsen.
 
 ## Så fungerar det
 
 ```
- Skärm 1 (HDMI-A-1)          Skärm 2 (DP-2)                Moonlight-klienter
- ┌───────────────┐           ┌───────────────┐             ┌───────────────┐
- │ XFCE plats1   │           │ XFCE plats2   │             │ Skrivbord /   │
- │ (admin)       │           │               │             │ Steam BP      │
- └───────▲───────┘           └───────▲───────┘             └───────▲───────┘
-         │ okodade bildrutor (unixfd) + ljud (PipeWire)            │ video
- ┌───────┴───────────────────────────┴─────────────────────────────┴───────┐
- │ Wolf: en session per plats + Moonlight-sessioner                        │
- └───────▲─────────────────────────────────────────────────────────────────┘
-         │ Wolfs API
- ┌───────┴─────────────────────────────────────────────────┐
- │ woof-seatd: platser, enheter (EVIOCGRAB), webbgränssnitt│
- └─────────────────────────────────────────────────────────┘
+ Skärm 1                 Skärm 2                         Moonlight-klienter
+ ┌──────────────┐        ┌──────────────┐              ┌──────────────────────┐
+ │ lokal visning│        │ lokal visning│              │ Wolf UI → "Woof: …"  │
+ └──────▲───────┘        └──────▲───────┘              └──────────▲───────────┘
+        │ okodad bild (unixfd)  │                                 │ video
+ ┌──────┴───────────────────────┴─────────────────────────────────┴───────────┐
+ │ Wolf: en lobby per plats (skrivbordet), sessioner ansluter till lobbyn      │
+ └──────▲─────────────────────────────────────────────────────────────────────┘
+        │ Wolfs API
+ ┌──────┴──────────────────────────────────────────────────────────┐
+ │ woof-seatd: platser, enheter (EVIOCGRAB), ström, uppdateringar, │
+ │ webbgränssnitt                                                   │
+ └─────────────────────────────────────────────────────────────────┘
 ```
+
+Varje plats är en Wolf-**lobby**, ett skrivbord som körs oavsett vem som tittar. Den lokala
+skärmen är en Wolf-session som ansluts till lobbyn, precis som en Moonlight-klient. Därför
+kan lokal visning slås av och på medan skrivbordet lever vidare, och woof-seatd kan startas
+om utan att skrivborden stängs.
 
 | Del | Vad den gör |
 |---|---|
 | `woof-sway` | Värdens Sway, osynlig: visar bara platserna i helskärm. |
 | `woof-prepare` | Anpassar Wolf till datorns grafikkort (Nvidia/AMD/Intel) vid varje start. |
-| `woof-network` | Egen IP per skrivbord på kabel, NAT på wifi. |
+| `woof-network` | Egen IP per skrivbord på kabel, NAT på wifi, Wake-on-LAN. |
 | `wolf` | Wolf, oförändrad, som Podman Quadlet. |
-| `woof-seatd` | Rust (`seatd/`): platser, enheter, ljud, kortkommandon och webbgränssnittet. |
+| `woof-seatd` | Rust (`seatd/`): platser, enheter, ljud, ström, uppdateringar, dedup och webbgränssnittet. |
 | `woof-xfce`, `woof-steam` | Games on Whales XFCE/Steam + språk + aktivitetshanterare + Alt+Tab i Big Picture (`apps/`). |
 
 ## 1. Bygga
 
-Repot bygger allt i GitHub Actions vid varje push till `main`:
+GitHub Actions bygger allt vid push till `main`:
 
-- *Build container image* → `ghcr.io/karlandreasa/woof` (själva systemet)
-- *Build app images* → `ghcr.io/karlandreasa/woof-xfce` och `woof-steam`
+| Arbetsflöde | Bygger | Tid |
+|---|---|---|
+| *Build container image* | `ghcr.io/karlandreasa/woof` (hela systemet) | lång |
+| *Build app images* | `woof-xfce`, `woof-steam` (bara när `apps/` ändras) | medel |
+| *Build seatd (dev)* | bara `woof-seatd`, som release `seatd-dev` (när `seatd/` ändras) | några minuter |
+| *Build disk images* (manuellt) | qcow2 och installations-ISO | lång |
 
-**Kontrollera att alla tre paketen är publika** (GitHub → profilen → *Packages* → paketet →
-*Package settings* → *Change visibility*). Avbildningar som byggs från ett publikt repo brukar
-bli publika automatiskt, men annars kan varken installationen eller Wolf hämta dem.
+**Kontrollera att paketen `woof`, `woof-xfce` och `woof-steam` är publika** (GitHub →
+profilen → *Packages* → paketet → *Package settings* → *Change visibility*).
 
 *Valfritt:* signering. `cosign generate-key-pair`, lägg `cosign.pub` i repot och `cosign.key`
 som hemligheten `SIGNING_SECRET`. Utan hemligheten hoppas signeringen över.
-
-Diskavbildningar (qcow2 och installations-ISO) byggs med *Build disk images*
-(Actions → *Run workflow*) och laddas ner som artefakter.
 
 ## 2a. Installera på en USB-SSD
 
@@ -84,15 +96,16 @@ sudo ./install-to-ssd.sh
 
 Skriptet visar vilken disk systemet är startat från, listar diskarna och låter dig välja.
 Systemdisken och monterade diskar går inte att välja, och du bekräftar med diskens
-serienummer. Starta sedan datorn från SSD:n via startmenyn (ofta F12, F8 eller Esc).
+serienummer. Disken formateras med **btrfs och zstd-komprimering** (krävs för dedup).
+Starta sedan datorn från SSD:n via startmenyn (ofta F12, F8 eller Esc).
 **Secure Boot måste vara avstängt.**
 
 ## 2b. Installera i Proxmox (med eget grafikkort)
 
 Förutsätter att PCI-genomkoppling (IOMMU) redan fungerar på Proxmox-värden.
 
-1. Kör *Build disk images* och ladda ner `qcow2`-artefakten. Lägg gärna in din SSH-nyckel i
-   `disk_config/disk.toml` först.
+1. Kör *Build disk images* och ladda ner `qcow2`-artefakten (btrfs). Lägg gärna in din
+   SSH-nyckel i `disk_config/disk.toml` först.
 2. Skapa en VM: *Machine* `q35`, *BIOS* `OVMF (UEFI)` med EFI-disk **utan** förregistrerade
    nycklar (Secure Boot av), *CPU* `host` (minst 4 kärnor), minst 8 GB minne, ingen disk i
    guiden, *Display* `none`.
@@ -106,10 +119,7 @@ Förutsätter att PCI-genomkoppling (IOMMU) redan fungerar på Proxmox-värden.
    och *PCI-Express*.
 5. Koppla igenom en hel **USB-kontroller** (som PCI-enhet), så upptäcks tangentbord, möss
    och handkontroller som kopplas in senare.
-6. Nätverk: VM:ens nätverkskort på `vmbr0` (Proxmox brygga släpper igenom skrivbordens egna
-   MAC-adresser).
-
-Alternativ: boota installations-ISO:n och installera som vanligt.
+6. Nätverk: VM:ens nätverkskort på `vmbr0`.
 
 ## 3. Första start
 
@@ -118,33 +128,54 @@ Alternativ: boota installations-ISO:n och installera som vanligt.
    - Wolf och skrivbordsavbildningarna hämtas.
    - Wolf startas om en gång för att lägga upp platsernas fasta klienter.
 2. Skrivbordet dyker upp på första skärmen med alla tangentbord och möss.
-3. Öppna webbgränssnittet från en annan dator: **`http://<datorns-ip>:8090/`**, användare
-   `woof`. Lösenordet visas med `sudo cat /var/lib/woof/web-password` (via SSH eller en
-   textkonsol, se nedan).
+3. Öppna webbgränssnittet från en annan dator: **`http://<datorns-ip>:8090/`**
+   (t.ex. via Tailscale). Inloggning: **`admin`** / **`JesusRules!`**. Byt under *Inloggning*.
 
 Följ förloppet: `journalctl -fu woof-prepare -u woof-network -u wolf -u woof-seatd`
 
 ## 4. Använda
 
-### Fler skrivbord
-*Platser* → *+ Ny plats*, välj skärm, upplösning och ljud → *Spara*. Koppla sedan
-tangentbord och mus under *Enheter*. Admin-skrivbordet (radioknappen) får allt annat.
+### Platser
+*Platser* → *+ Ny plats*: skärm, upplösning, app, ljud, PIN och om den ska visas lokalt vid
+start → *Spara*. Koppla tangentbord och mus under *Enheter*. Under *Just nu* slår du av och
+på den lokala visningen, ser hur många Moonlight-klienter som är anslutna och kan koppla från dem.
+
+### Moonlight
+- **Para:** lägg till datorn i Moonlight; PIN-rutan dyker upp i webbgränssnittet under *Moonlight*.
+- **Hoppa in i en plats:** öppna **Wolf UI** i Moonlight och välj **Woof: platsnamn**
+  (ange platsens PIN om den har en).
+- **Eget skrivbord:** appen "Skrivbord" ger ett separat skrivbord bara för den klienten.
 
 ### Kortkommandon
 
 | Var | Kortkommando | Gör |
 |---|---|---|
 | Lokala skrivbord | Ctrl+Alt+Del | Aktivitetshanteraren |
-| Lokala skrivbord | Ctrl+Alt+Del två gånger (inom 5 s) | Starta om just den platsen |
+| Lokala skrivbord | Ctrl+Alt+Del två gånger (inom 5 s) | Starta om just den platsens skrivbord |
 | Lokala skrivbord | Ctrl+Alt+F2 / Ctrl+Alt+F1 | Textkonsol / tillbaka |
 | XFCE | Ctrl+Shift+Esc | Aktivitetshanteraren |
 | Steam Big Picture | Alt+Tab, Alt+Shift+Tab | Byt fönster |
 | Steam Big Picture | Ctrl+Shift+Esc | Aktivitetshanteraren |
 | Steam Big Picture | Alt+F4 | Stäng aktivt fönster |
 
-### Moonlight
-Lägg till datorn i Moonlight och öppna PIN-länken som visas i `journalctl -u wolf`.
-Moonlight-apparna hanteras under *Moonlight-appar* i webbgränssnittet.
+### Ström
+*Inställningar → Skärmar och viloläge*: skärmsläckning (standard 15 min) och viloläge
+(standard av). Wake-on-LAN slås på automatiskt på kabel; webbgränssnittet visar MAC-adressen
+att väcka (t.ex. från Moonlight på samma nätverk, eller Home Assistant).
+
+### Uppdateringar
+- **Automatiskt:** standard mellan 02:00 och 03:00, bara om ingen använt datorn den senaste
+  halvtimmen. Omstart sker bara om en ny systemversion hämtats.
+- **Manuellt:** knapparna under *Uppdateringar*, eller `sudo bootc upgrade && sudo systemctl reboot`.
+- **Tillbaka:** välj föregående version i startmenyn, eller `sudo bootc rollback`.
+- Inställningar (`/etc`) och data (`/var`: spel, hemkataloger, Wolf) behålls alltid.
+
+### Snabbt testa ändringar i woof-seatd
+Ändringar i `seatd/` byggs också som en fristående binär på några minuter (*Build seatd (dev)*).
+Knappen **Hämta testversion av woof-seatd** (eller `sudo /usr/libexec/woof/dev-seatd`) installerar
+den direkt. Den gäller tills datorn startas om; efter nästa systemuppdatering finns ändringen
+i systemet på riktigt. Ändringar i `apps/` (skrivborden) används av nya skrivbord när
+avbildningarna byggts; bara ändringar i själva systemet kräver att hela avbildningen byggs.
 
 ### För hand
 `/etc/woof/seats.toml` (se kommentarerna i filen) och `sudo woof-seatd list` som visar
@@ -153,21 +184,21 @@ skärmar, enheter med färdiga regler, ljudutgångar och Wolf-appar.
 ## Kända begränsningar
 
 Woof har inte körts på riktig hårdvara än. Mest troligt att behöva justeras: JSON-formatet
-mot Wolfs API, visarens bildformat och nätverket.
+mot Wolfs API, visarens bildformat, lobby-anslutningen och nätverket.
 
-- **Ljud på flera HDMI/DP-skärmar samtidigt** kräver ofta pro-audio-läget (kryssruta i
-  webbgränssnittet). Då heter utgångarna "Pro 1", "Pro 2" osv. och måste väljas för hand per plats.
-  Den automatiska kopplingen mellan skärm och HDMI-ljud bygger på skärmens modellnamn.
+- **Ljud på flera HDMI/DP-skärmar samtidigt** kräver ofta pro-audio-läget. Då heter utgångarna
+  "Pro 1", "Pro 2" osv. och väljs för hand per plats.
 - **En skärm per plats.** Utökat skrivbord över flera skärmar kräver ändringar i Wolf (fas 2).
-- **Moonlight-sessioner** får en ny MAC-adress (och därmed IP) varje gång; bara lokala platser
-  har fasta.
-- **Ändrat tangentbord/språk** gäller nya sessioner direkt; för de som redan körs behövs
-  *Starta om Wolf*. Steams eget språk ställs in i Steam.
-- **Inte med än:** webbkamera och mikrofon per plats, att ta en skärm med ett kortkommando
-  (görs i webbgränssnittet), vibration i handkontroller.
+- **Den lokala visningen** har en egen liten tom Wolf-compositor i bakgrunden (för sessionen
+  som ansluts till lobbyn). Det kostar lite.
+- **Moonlight-appen "Skrivbord"** får en ny MAC-adress (och IP) varje gång; platserna har fasta.
+- **Ändrat tangentbord/språk** gäller nya skrivbord; starta om platserna för att ändra de som körs.
+- **Viloläge** avbryter pågående nedladdningar (t.ex. i Steam). Hibernation stöds inte.
+- **Dedup** kräver att disken installerats med btrfs (installationsskriptet och qcow2 gör det;
+  ISO-installationen kan använda ett annat filsystem).
+- **Inte med än:** webbkamera och mikrofon per plats, vibration i handkontroller, VRAM-varning.
 - **Wolfs zero-copy är avstängt** (`WOLF_USE_ZERO_COPY=FALSE`) för att lokala skärmar ska få
   bildrutorna i vanligt minne. Det kostar lite CPU, även för Moonlight.
-- **Inmatningen går via Wolfs HTTP-API**, ett anrop per händelse (musrörelser slås ihop).
 - **Secure Boot** måste vara avstängt.
 
 ## Felsökning
@@ -175,16 +206,18 @@ mot Wolfs API, visarens bildformat och nätverket.
 ```bash
 systemctl status woof-prepare woof-network wolf woof-seatd woof-sway
 journalctl -u wolf -b                 # Wolf, inkl. bild- och ljudpipelines
-journalctl -u woof-seatd -b           # platser, enheter, webbgränssnitt
+journalctl -u woof-seatd -b           # platser, enheter, ström, uppdateringar
 cat /run/woof/wolf.env /run/woof/network.env
 sudo woof-seatd list
+sudo bootc status
 ```
 
 ## Byggt på
 
-- [Wolf / Games on Whales](https://github.com/games-on-whales) – streaming, sessioner och appar
+- [Wolf / Games on Whales](https://github.com/games-on-whales) – streaming, sessioner, lobbies och appar
 - [Universal Blue image-template](https://github.com/ublue-os/image-template) – bygge och
   diskavbildningar (Apache-2.0, se `LICENSE`); Nvidia via [ublue-os/akmods](https://github.com/ublue-os/akmods)
+- [bees](https://github.com/Zygo/bees) – dedup på btrfs
 - Tangentbordstabellen i `seatd/src/keymap.rs` är härledd ur
   [inputtino](https://github.com/games-on-whales/inputtino)
 

@@ -12,6 +12,9 @@ dnf5 install -y \
     jq \
     pulseaudio-utils \
     kbd \
+    bees \
+    btrfs-progs \
+    ethtool \
     qemu-guest-agent \
     gstreamer1 \
     gstreamer1-plugins-base \
@@ -43,6 +46,13 @@ systemctl enable netavark-dhcp-proxy.socket || true
 systemctl enable qemu-guest-agent.service || true
 # Wolf-tjänsten genereras av Quadlet från /etc/containers/systemd/wolf.container
 # och startas via [Install] i den filen.
+
+### Uppdateringar sköts av Woof (nattligt, bara när ingen använder datorn),
+### så basavbildningens egna automatiska uppdateringar stängs av.
+for t in uupd.timer rpm-ostreed-automatic.timer bootc-fetch-apply-updates.timer \
+         podman-auto-update.timer flatpak-system-update.timer; do
+    systemctl disable "$t" 2>/dev/null || true
+done
 
 ### Brandvägg: Moonlight-portarna
 firewall-offline-cmd --add-service=woof

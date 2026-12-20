@@ -8,38 +8,48 @@
   :root { --bg:#14161a; --card:#1d2026; --line:#2c3038; --text:#e6e8eb; --dim:#9aa1ab; --acc:#e0a040; --ok:#4caf7a; --bad:#e05a5a; }
   * { box-sizing: border-box; }
   body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
-  header { padding:14px 22px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:12px; }
+  header { padding:14px 22px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
   header h1 { margin:0; font-size:20px; } header span { color:var(--dim); }
-  main { max-width:1100px; margin:0 auto; padding:18px 22px 60px; }
+  nav { display:flex; gap:6px; flex-wrap:wrap; margin-left:auto; }
+  nav a { color:var(--dim); text-decoration:none; font-size:13px; padding:3px 8px; border:1px solid var(--line); border-radius:6px; }
+  main { max-width:1150px; margin:0 auto; padding:18px 22px 60px; }
   section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:18px; }
-  h2 { margin:0 0 4px; font-size:17px; } .hint { color:var(--dim); margin:0 0 12px; font-size:13px; }
+  h2 { margin:0 0 4px; font-size:17px; } h3 { margin:14px 0 6px; font-size:15px; }
+  .hint { color:var(--dim); margin:0 0 12px; font-size:13px; }
   table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:6px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
   th { color:var(--dim); font-weight:500; font-size:13px; }
   input, select, button { font:inherit; color:var(--text); background:#262a31; border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
-  input[type=number] { width:78px; } input.name { width:110px; }
+  input[type=number] { width:78px; } input.name { width:110px; } input.pin { width:80px; }
   button { cursor:pointer; } button.primary { background:var(--acc); color:#1a1a1a; border-color:var(--acc); font-weight:600; }
   button.danger { border-color:var(--bad); color:var(--bad); } button:disabled { opacity:.5; cursor:default; }
+  button.on { border-color:var(--ok); color:var(--ok); }
   .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:10px; }
   .dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--line); margin-right:6px; }
   .dot.on { background:var(--ok); box-shadow:0 0 8px var(--ok); }
   .rule { display:inline-block; background:#262a31; border:1px solid var(--line); border-radius:5px; padding:1px 6px; margin:2px 4px 2px 0; font-size:12px; font-family:monospace; }
   .rule button { padding:0 4px; margin-left:4px; border:0; background:none; color:var(--bad); }
   .status { font-size:13px; color:var(--dim); } .err { color:var(--bad); }
+  .warn { background:#3a2a12; border:1px solid var(--acc); color:var(--acc); padding:10px 14px; border-radius:8px; margin-bottom:18px; }
   #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#262a31; border:1px solid var(--line); padding:8px 14px; border-radius:8px; display:none; }
-  ul.log { margin:0; padding-left:18px; color:var(--dim); font-size:13px; max-height:180px; overflow:auto; }
+  ul.log { margin:0; padding-left:18px; color:var(--dim); font-size:13px; max-height:200px; overflow:auto; }
   label { display:inline-flex; gap:6px; align-items:center; }
+  code { font-size:13px; background:#262a31; padding:1px 5px; border-radius:4px; }
 </style>
 </head>
 <body>
-<header><h1>Woof</h1><span>Wolf but tamed</span></header>
+<header><h1>Woof</h1><span>Wolf but tamed</span>
+  <nav><a href="#platser">Platser</a><a href="#enheter">Enheter</a><a href="#moonlight">Moonlight</a><a href="#installningar">Inställningar</a><a href="#uppdateringar">Uppdateringar</a><a href="#inloggning">Inloggning</a></nav>
+</header>
 <main>
+<div class="warn" id="pwWarn" style="display:none">Standardlösenordet används. Byt det under <a href="#inloggning" style="color:inherit">Inloggning</a>.</div>
 
-<section>
+<section id="platser">
   <h2>Platser</h2>
-  <p class="hint">En plats är ett eget skrivbord på en egen skärm. Admin-skrivbordet får alla enheter som ingen regel pekar ut.
-  Ändringar av skärm, upplösning, app eller ljud startar om just den platsen.</p>
+  <p class="hint">Varje plats är ett eget skrivbord som alltid körs. Det kan visas på sin skärm (lokalt), via Moonlight eller båda samtidigt.
+  Moonlight hoppar in i en plats genom att öppna <b>Wolf UI</b> och välja <b>Woof: platsnamn</b>.
+  Platser utan skärm körs bara via Moonlight. Ändrad upplösning, app eller PIN startar om skrivbordet.</p>
   <table>
-    <thead><tr><th>Namn</th><th>Skärm</th><th>Upplösning</th><th>App</th><th>Ljud</th><th>Admin</th><th>Enhetsregler</th><th></th></tr></thead>
+    <thead><tr><th>Namn</th><th>Skärm</th><th>Upplösning</th><th>App</th><th>Ljud</th><th>PIN</th><th>Admin</th><th>Lokalt vid start</th><th>Enhetsregler</th></tr></thead>
     <tbody id="seats"></tbody>
   </table>
   <div class="row">
@@ -47,23 +57,42 @@
     <button class="primary" id="saveSeats" disabled>Spara platser</button>
     <button id="undoSeats" disabled>Ångra</button>
   </div>
+  <h3>Just nu</h3>
+  <table><thead><tr><th>Plats</th><th>Läge</th><th>Lokal skärm</th><th>Moonlight</th><th></th></tr></thead><tbody id="seatRuntime"></tbody></table>
 </section>
 
-<section>
+<section id="enheter">
   <h2>Enheter</h2>
   <p class="hint">Rör musen eller tryck på en tangent: enheten lyser grönt här. Välj plats för att koppla den direkt, utan omstart.
   "Enheten" följer med till andra datorer, "USB-porten" gäller allt som kopplas in i den porten på just den här datorn.
-  Ctrl+Alt+Del på en plats öppnar aktivitetshanteraren, två gånger inom 5 sekunder startar om platsen.</p>
+  Ctrl+Alt+Del på en plats öppnar aktivitetshanteraren, två gånger inom 5 sekunder startar om platsens skrivbord.</p>
   <table>
     <thead><tr><th></th><th>Enhet</th><th>Typ</th><th>Plats</th><th>Koppla via</th></tr></thead>
     <tbody id="devices"></tbody>
   </table>
 </section>
 
-<section>
-  <h2>Språk och tangentbord</h2>
-  <p class="hint">Gäller alla skrivbord, lokala och via Moonlight. Nya sessioner får inställningen direkt;
-  starta om Wolf för att ändra de som redan körs.</p>
+<section id="moonlight">
+  <h2>Moonlight</h2>
+  <h3>Para en ny klient</h3>
+  <p class="hint">Lägg till datorn i Moonlight. Klienten visar en PIN-kod; den dyker upp här så att du kan skriva in koden.</p>
+  <table><tbody id="pending"></tbody></table>
+  <h3>Parade klienter</h3>
+  <table><tbody id="clients"></tbody></table>
+  <h3>Appar</h3>
+  <p class="hint">Det här ser Moonlight-klienter. <b>Wolf UI</b> behövs för att hoppa in i platserna. Woofs egna appar får språk, tangentbord och nätverk från inställningarna.</p>
+  <table><thead><tr><th>App</th><th>Avbildning</th><th></th></tr></thead><tbody id="apps"></tbody></table>
+  <div class="row">
+    <button data-add="desktop">+ Skrivbord (Woof)</button>
+    <button data-add="steam">+ Steam Big Picture (Woof)</button>
+    <select id="catalog"></select><button id="addCatalog">+ Lägg till</button>
+  </div>
+</section>
+
+<section id="installningar">
+  <h2>Inställningar</h2>
+  <h3>Språk och tangentbord</h3>
+  <p class="hint">Gäller alla skrivbord, lokalt och via Moonlight. Nya skrivbord får det direkt; starta om platserna för att ändra de som körs.</p>
   <div class="row">
     <label>Layout <input id="kb" list="kbList" style="width:90px"></label>
     <datalist id="kbList"><option value="se"><option value="no"><option value="dk"><option value="fi"><option value="us"><option value="gb"><option value="de"></datalist>
@@ -73,25 +102,62 @@
       <option value="en_GB.UTF-8">Engelska (UK)</option><option value="nb_NO.UTF-8">Norska</option>
       <option value="da_DK.UTF-8">Danska</option><option value="fi_FI.UTF-8">Finska</option><option value="de_DE.UTF-8">Tyska</option>
     </select></label>
-  </div>
-  <div class="row">
-    <label><input type="checkbox" id="pro"> Ljud på flera HDMI/DP-skärmar samtidigt (pro-audio-läge)</label>
-  </div>
-  <div class="row">
+    <label><input type="checkbox" id="pro"> Ljud på flera HDMI/DP-skärmar samtidigt (pro-audio)</label>
     <button class="primary" id="saveDesktop">Spara</button>
-    <button class="danger" id="restartWolf">Starta om Wolf och alla skrivbord</button>
+  </div>
+
+  <h3>Skärmar och viloläge</h3>
+  <div class="row">
+    <label>Släck en plats skärm efter <input type="number" id="screenOff" min="0"> min utan aktivitet</label>
+    <label>Viloläge efter <input type="number" id="suspend" min="0"> min när ingen använder datorn</label>
+    <button class="primary" id="savePower">Spara</button>
+  </div>
+  <p class="hint" id="wol"></p>
+
+  <h3>Lagring</h3>
+  <div class="row">
+    <label><input type="checkbox" id="dedup"> Dedup (slå ihop identiska data, t.ex. samma spel på flera platser)</label>
+    <label>Minne <input type="number" id="dedupMb" min="64" step="64"> MB</label>
+    <button class="primary" id="saveStorage">Spara</button>
+    <span class="status" id="dedupStatus"></span>
+  </div>
+
+  <h3>Nätverk och Wolf</h3>
+  <div class="row">
     <span class="status" id="net"></span>
+    <button class="danger" id="restartWolf">Starta om Wolf och alla skrivbord</button>
   </div>
 </section>
 
-<section>
-  <h2>Moonlight-appar</h2>
-  <p class="hint">Det här ser Moonlight-klienter. Woofs egna appar får språk, tangentbord och nätverk från inställningarna ovan.</p>
-  <table><thead><tr><th>App</th><th>Avbildning</th><th></th></tr></thead><tbody id="apps"></tbody></table>
+<section id="uppdateringar">
+  <h2>Uppdateringar</h2>
+  <p class="hint">System, Woof, Wolf och skrivbordsavbildningar. Nattliga uppdateringar görs bara om ingen använt datorn den senaste halvtimmen,
+  och omstart sker bara om en ny systemversion hämtats.</p>
   <div class="row">
-    <button data-add="desktop">+ Skrivbord (Woof)</button>
-    <button data-add="steam">+ Steam Big Picture (Woof)</button>
-    <select id="catalog"></select><button id="addCatalog">+ Lägg till</button>
+    <label><input type="checkbox" id="autoUpd"> Automatiskt mellan</label>
+    <input type="time" id="winStart"> – <input type="time" id="winEnd">
+    <label><input type="checkbox" id="autoReboot"> Starta om vid behov</label>
+    <button class="primary" id="saveUpd">Spara</button>
+  </div>
+  <p class="status" id="version"></p>
+  <div class="row">
+    <button id="checkUpd">Sök efter uppdateringar</button>
+    <button id="applyUpd">Hämta och installera nu</button>
+    <button class="danger" id="reboot">Starta om datorn</button>
+    <span class="status" id="updStatus"></span>
+  </div>
+  <h3>Testversion</h3>
+  <p class="hint">Hämtar senaste woof-seatd från GitHub utan att bygga om hela systemet. Gäller tills datorn startas om.</p>
+  <div class="row"><button id="devSeatd">Hämta testversion av woof-seatd</button></div>
+</section>
+
+<section id="inloggning">
+  <h2>Inloggning</h2>
+  <div class="row">
+    <label>Nuvarande lösenord <input type="password" id="curPw" autocomplete="current-password"></label>
+    <label>Användarnamn <input id="newUser" style="width:120px" autocomplete="username"></label>
+    <label>Nytt lösenord <input type="password" id="newPw" autocomplete="new-password"></label>
+    <button class="primary" id="saveAuth">Byt</button>
   </div>
 </section>
 
@@ -104,7 +170,7 @@
 
 <script>
 const $ = s => document.querySelector(s);
-let state = null, seatsDraft = null, seatsDirty = false, desktopLoaded = false;
+let state = null, seatsDraft = null, seatsDirty = false, settingsLoaded = false;
 
 function toast(msg, bad) {
   const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; t.style.color = bad ? 'var(--bad)' : '';
@@ -118,29 +184,41 @@ async function api(path, body) {
 }
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const opt = (v, label, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(label)}</option>`;
+const focusedIn = sel => document.activeElement && document.activeElement.closest(sel);
 
 function setDirty(d) { seatsDirty = d; $('#saveSeats').disabled = !d; $('#undoSeats').disabled = !d; }
 
 function renderSeats() {
-  const rows = seatsDraft.map((s, i) => {
-    const rt = (state.seats || []).find(x => x.config.name === s.name);
+  const apps = [...new Set([...(state.moonlight_apps || []).map(a => a.title), ...(state.catalog || [])])];
+  $('#seats').innerHTML = seatsDraft.map((s, i) => {
     const outs = opt('*', 'Första lediga', s.output === '*') + state.outputs.map(o => opt(o.name, `${o.name} – ${o.desc}`, s.output === o.name)).join('');
     const sinks = opt('', 'Automatiskt', !s.audio_sink) + state.sinks.map(k => opt(k.name, k.description || k.name, s.audio_sink === k.name)).join('');
-    const apps = [...new Set([...(state.moonlight_apps || []).map(a => a.title), ...(state.catalog || [])])];
     const rules = (s.devices || []).map((r, j) => `<span class="rule">${esc(r)}<button title="Ta bort" data-rm="${i}:${j}">×</button></span>`).join('') || '<span class="status">–</span>';
     return `<tr>
-      <td><input class="name" data-i="${i}" data-k="name" value="${esc(s.name)}"></td>
-      <td><select data-i="${i}" data-k="output">${outs}</select><div class="status">${esc(rt && rt.output ? 'på ' + rt.output : '')}</div></td>
+      <td><input class="name" data-i="${i}" data-k="name" value="${esc(s.name)}"><br><button class="danger" data-del="${i}" style="margin-top:4px">Ta bort</button></td>
+      <td><select data-i="${i}" data-k="output">${outs}</select></td>
       <td><input type="number" data-i="${i}" data-k="width" value="${s.width}"> × <input type="number" data-i="${i}" data-k="height" value="${s.height}"> @ <input type="number" data-i="${i}" data-k="refresh" value="${s.refresh}" style="width:60px"></td>
       <td><select data-i="${i}" data-k="app">${opt('', 'Standard', !s.app)}${apps.map(a => opt(a, a, s.app === a)).join('')}</select></td>
-      <td><select data-i="${i}" data-k="audio_sink" style="max-width:200px">${sinks}</select></td>
+      <td><select data-i="${i}" data-k="audio_sink" style="max-width:190px">${sinks}</select></td>
+      <td><input class="pin" data-i="${i}" data-k="pin" value="${esc(s.pin || '')}" placeholder="ingen" inputmode="numeric"></td>
       <td><input type="radio" name="def" data-i="${i}" data-k="default" ${s.default ? 'checked' : ''}></td>
+      <td><input type="checkbox" data-i="${i}" data-k="local" ${s.local !== false ? 'checked' : ''}></td>
       <td>${rules}</td>
-      <td><button data-restart="${esc(s.name)}" ${rt ? '' : 'disabled'}>Starta om</button> <button class="danger" data-del="${i}">Ta bort</button>
-        <div class="status ${rt && /fel/.test(rt.status) ? 'err' : ''}">${esc(rt ? rt.status : '')}</div></td>
     </tr>`;
-  });
-  $('#seats').innerHTML = rows.join('');
+  }).join('');
+}
+
+function renderRuntime() {
+  $('#seatRuntime').innerHTML = (state.seats || []).map(s => {
+    const name = s.config.name;
+    const local = s.output
+      ? `<button data-local="${esc(name)}" data-on="${s.local_on ? 0 : 1}" class="${s.local_on ? 'on' : ''}">${s.local_on ? 'På' : 'Av'}</button> <span class="status">${esc(s.output)}${s.local_on && !s.screen_on ? ' (släckt)' : ''}</span>`
+      : '<span class="status">ingen skärm</span>';
+    const ml = s.moonlight > 0 ? `${s.moonlight} ansluten <button data-kick="${esc(name)}">Koppla från</button>` : '<span class="status">ingen</span>';
+    return `<tr><td>${esc(name)}${s.config.default ? ' <span class="status">(admin)</span>' : ''}</td>
+      <td class="status ${/fel/.test(s.status) ? 'err' : ''}">${esc(s.status)}</td><td>${local}</td><td>${ml}</td>
+      <td><button data-restart="${esc(name)}" ${s.running ? '' : 'disabled'}>Starta om skrivbordet</button></td></tr>`;
+  }).join('');
 }
 
 function renderDevices() {
@@ -161,25 +239,51 @@ function renderDevices() {
   }).join('') || '<tr><td colspan="5" class="status">Inga tangentbord, möss eller handkontroller hittades.</td></tr>';
 }
 
-function renderRest() {
-  if (!desktopLoaded) {
-    $('#kb').value = state.desktop.keyboard; $('#kbv').value = state.desktop.keyboard_variant;
-    $('#lang').value = state.desktop.language; $('#pro').checked = state.desktop.hdmi_pro_audio; desktopLoaded = true;
+function renderMoonlight() {
+  if (!focusedIn('#pending')) {
+    $('#pending').innerHTML = (state.pending_pairings || []).map(p =>
+      `<tr><td>Klient på ${esc(p.ip)}</td><td><input class="pin" maxlength="4" inputmode="numeric" placeholder="PIN" data-pinfor="${esc(p.secret)}"> <button class="primary" data-pair="${esc(p.secret)}">Para</button></td></tr>`
+    ).join('') || '<tr><td class="status">Ingen klient väntar.</td></tr>';
   }
-  $('#net').textContent = state.network === 'podman' ? 'Nätverk: delat (NAT), t.ex. wifi' : `Nätverk: egen IP per skrivbord (${state.network})`;
+  $('#clients').innerHTML = (state.clients || []).map(c =>
+    `<tr><td>Klient ${esc(c.id)}</td><td class="status">${esc(c.folder)}</td><td><button class="danger" data-unpair="${esc(c.id)}">Ta bort</button></td></tr>`
+  ).join('') || '<tr><td class="status">Inga parade klienter.</td></tr>';
   $('#apps').innerHTML = state.moonlight_apps.map(a =>
     `<tr><td>${esc(a.title)}</td><td class="status">${esc(a.image || '')}</td><td><button class="danger" data-rmapp="${esc(a.id)}">Ta bort</button></td></tr>`).join('');
   const cur = $('#catalog').value;
   $('#catalog').innerHTML = state.catalog.map(c => opt(c, c, c === cur)).join('');
-  $('#log').innerHTML = [...state.messages].reverse().map(m => `<li>${esc(m)}</li>`).join('');
+}
+
+function renderSettings() {
+  if (!settingsLoaded && state.desktop && state.power) {
+    $('#kb').value = state.desktop.keyboard; $('#kbv').value = state.desktop.keyboard_variant;
+    $('#lang').value = state.desktop.language; $('#pro').checked = state.desktop.hdmi_pro_audio;
+    $('#screenOff').value = state.power.screen_off_minutes; $('#suspend').value = state.power.suspend_minutes;
+    $('#dedup').checked = state.storage.dedup; $('#dedupMb').value = state.storage.dedup_hash_mb;
+    $('#autoUpd').checked = state.updates_cfg.automatic; $('#winStart').value = state.updates_cfg.window_start;
+    $('#winEnd').value = state.updates_cfg.window_end; $('#autoReboot').checked = state.updates_cfg.reboot;
+    $('#newUser').value = state.auth_user || '';
+    settingsLoaded = true;
+  }
+  $('#pwWarn').style.display = state.default_password ? 'block' : 'none';
+  $('#net').textContent = state.network === 'podman' ? 'Nätverk: delat (NAT), t.ex. wifi.' : state.network ? `Nätverk: egen IP per skrivbord (${state.network}).` : '';
+  $('#wol').textContent = state.wol_mac ? `Wake-on-LAN är påslaget. Väck datorn med MAC-adressen ${state.wol_mac} (t.ex. från Moonlight eller Home Assistant).` : '';
+  $('#dedupStatus').textContent = state.dedup_status ? 'Status: ' + state.dedup_status : '';
+  const u = state.updates || {}, v = u.version;
+  $('#version').textContent = v ? `Installerat: ${v.image} ${v.version || ''} (${v.digest})${v.staged ? ' · ny version hämtad, används efter omstart' : ''}${v.available ? ' · ny version finns' : ''}` : '';
+  $('#updStatus').textContent = (u.running ? '⏳ ' : '') + (u.result || '');
+  ['#checkUpd', '#applyUpd'].forEach(b => $(b).disabled = !!u.running);
+  $('#log').innerHTML = [...state.messages, ...((u.log) || [])].reverse().map(m => `<li>${esc(m)}</li>`).join('');
 }
 
 async function refresh() {
   try {
     state = await api('/api/state');
-    if (!seatsDirty) { seatsDraft = JSON.parse(JSON.stringify(state.config_seats || [])); renderSeats(); }
-    if (!document.activeElement || !document.activeElement.closest('#devices')) renderDevices();
-    renderRest();
+    if (!seatsDirty && !focusedIn('#seats')) { seatsDraft = JSON.parse(JSON.stringify(state.config_seats || [])); renderSeats(); }
+    renderRuntime();
+    if (!focusedIn('#devices')) renderDevices();
+    renderMoonlight();
+    renderSettings();
   } catch (e) { toast('Kan inte nå Woof: ' + e.message, true); }
 }
 
@@ -187,52 +291,59 @@ document.addEventListener('input', e => {
   const t = e.target; if (t.dataset.i === undefined) return;
   const s = seatsDraft[+t.dataset.i], k = t.dataset.k;
   if (k === 'default') seatsDraft.forEach((x, j) => x.default = j === +t.dataset.i);
+  else if (k === 'local') s.local = t.checked;
   else if (['width', 'height', 'refresh'].includes(k)) s[k] = parseInt(t.value || '0', 10);
   else if (k === 'app') s.app = t.value || null;
   else s[k] = t.value;
   setDirty(true);
 });
 document.addEventListener('click', async e => {
-  const t = e.target;
+  const t = e.target, d = t.dataset;
   try {
-    if (t.dataset.rm) { const [i, j] = t.dataset.rm.split(':').map(Number); seatsDraft[i].devices.splice(j, 1); setDirty(true); renderSeats(); }
-    else if (t.dataset.del !== undefined) { seatsDraft.splice(+t.dataset.del, 1); setDirty(true); renderSeats(); }
-    else if (t.dataset.restart) { await api('/api/seat/restart', { name: t.dataset.restart }); toast('Startar om ' + t.dataset.restart); }
-    else if (t.dataset.rmapp) { if (confirm('Ta bort appen från Moonlight?')) { await api('/api/apps/delete', { name: t.dataset.rmapp }); toast('Tar bort'); } }
-    else if (t.dataset.add) { await api('/api/apps/add', { name: t.dataset.add }); toast('Lägger till'); }
+    if (d.rm) { const [i, j] = d.rm.split(':').map(Number); seatsDraft[i].devices.splice(j, 1); setDirty(true); renderSeats(); }
+    else if (d.del !== undefined) { seatsDraft.splice(+d.del, 1); setDirty(true); renderSeats(); }
+    else if (d.restart) { if (confirm(`Starta om skrivbordet på ${d.restart}? Öppna program stängs.`)) { await api('/api/seat/restart', { name: d.restart }); toast('Startar om ' + d.restart); } }
+    else if (d.local) { await api('/api/seat/local', { name: d.local, on: d.on === '1' }); toast(d.on === '1' ? 'Visar lokalt' : 'Lokal visning av'); }
+    else if (d.kick) { await api('/api/seat/kick', { name: d.kick }); toast('Kopplar från Moonlight'); }
+    else if (d.rmapp) { if (confirm('Ta bort appen från Moonlight?')) { await api('/api/apps/delete', { name: d.rmapp }); toast('Tar bort'); } }
+    else if (d.add) { await api('/api/apps/add', { name: d.add }); toast('Lägger till'); }
+    else if (d.pair) { const pin = document.querySelector(`[data-pinfor="${d.pair}"]`).value.trim(); await api('/api/pair', { secret: d.pair, pin }); toast('Parar…'); }
+    else if (d.unpair) { if (confirm('Ta bort klienten? Den måste paras igen.')) { await api('/api/unpair', { name: d.unpair }); toast('Tar bort'); } }
   } catch (err) { toast(err.message, true); }
 });
 document.addEventListener('change', async e => {
   const t = e.target;
   if (!t.dataset.assign && !t.dataset.via) return;
-  const path = t.dataset.assign || t.dataset.via;
-  const row = t.closest('tr');
+  const path = t.dataset.assign || t.dataset.via, row = t.closest('tr');
   try {
     await api('/api/device/assign', { path, seat: row.querySelector('[data-assign]').value, rule: row.querySelector('[data-via]').value });
     toast('Enheten kopplad'); t.blur(); refresh();
   } catch (err) { toast(err.message, true); }
 });
+const post = (path, body, msg) => async () => { try { await api(path, body ? body() : {}); toast(msg); } catch (e) { toast(e.message, true); } };
 $('#addSeat').onclick = () => {
   let n = seatsDraft.length + 1; while (seatsDraft.some(s => s.name === 'plats' + n)) n++;
-  seatsDraft.push({ name: 'plats' + n, output: '*', width: 1920, height: 1080, refresh: 60, app: null, audio_sink: '', devices: [], default: false });
+  seatsDraft.push({ name: 'plats' + n, output: '*', width: 1920, height: 1080, refresh: 60, app: null, audio_sink: '', devices: [], default: false, local: true, pin: '' });
   setDirty(true); renderSeats();
 };
-$('#saveSeats').onclick = async () => {
-  try { await api('/api/seats', seatsDraft); setDirty(false); toast('Platserna sparade'); refresh(); } catch (e) { toast(e.message, true); }
-};
+$('#saveSeats').onclick = async () => { try { await api('/api/seats', seatsDraft); setDirty(false); toast('Platserna sparade'); refresh(); } catch (e) { toast(e.message, true); } };
 $('#undoSeats').onclick = () => { setDirty(false); refresh(); };
-$('#saveDesktop').onclick = async () => {
+$('#saveDesktop').onclick = post('/api/desktop', () => ({ keyboard: $('#kb').value.trim(), keyboard_variant: $('#kbv').value.trim(), language: $('#lang').value, hdmi_pro_audio: $('#pro').checked }), 'Sparat');
+$('#savePower').onclick = post('/api/power', () => ({ screen_off_minutes: +$('#screenOff').value || 0, suspend_minutes: +$('#suspend').value || 0 }), 'Sparat');
+$('#saveStorage').onclick = post('/api/storage', () => ({ dedup: $('#dedup').checked, dedup_hash_mb: +$('#dedupMb').value || 512 }), 'Sparat');
+$('#saveUpd').onclick = post('/api/updates/config', () => ({ automatic: $('#autoUpd').checked, window_start: $('#winStart').value, window_end: $('#winEnd').value, reboot: $('#autoReboot').checked }), 'Sparat');
+$('#checkUpd').onclick = post('/api/updates/check', null, 'Söker…');
+$('#applyUpd').onclick = post('/api/updates/apply', null, 'Hämtar uppdateringar…');
+$('#reboot').onclick = async () => { if (confirm('Starta om datorn nu? Alla skrivbord stängs.')) post('/api/reboot', null, 'Startar om…')(); };
+$('#devSeatd').onclick = async () => { if (confirm('Hämta och starta testversionen av woof-seatd? Webbgränssnittet startas om.')) post('/api/dev/seatd', null, 'Hämtar testversion…')(); };
+$('#restartWolf').onclick = async () => { if (confirm('Alla skrivbord (även Moonlight) stängs och startas om. Fortsätta?')) post('/api/wolf/restart', null, 'Startar om Wolf…')(); };
+$('#addCatalog').onclick = post('/api/apps/add', () => ({ name: $('#catalog').value }), 'Lägger till');
+$('#saveAuth').onclick = async () => {
   try {
-    await api('/api/desktop', { keyboard: $('#kb').value.trim(), keyboard_variant: $('#kbv').value.trim(), language: $('#lang').value, hdmi_pro_audio: $('#pro').checked });
-    toast('Sparat');
+    await api('/api/auth', { current: $('#curPw').value, user: $('#newUser').value.trim(), password: $('#newPw').value });
+    toast('Inloggningen ändrad. Logga in igen.'); $('#curPw').value = ''; $('#newPw').value = '';
+    setTimeout(() => location.reload(), 1500);
   } catch (e) { toast(e.message, true); }
-};
-$('#restartWolf').onclick = async () => {
-  if (!confirm('Alla skrivbord (även Moonlight) stängs och startas om. Fortsätta?')) return;
-  try { await api('/api/wolf/restart', {}); toast('Startar om Wolf…'); } catch (e) { toast(e.message, true); }
-};
-$('#addCatalog').onclick = async () => {
-  try { await api('/api/apps/add', { name: $('#catalog').value }); toast('Lägger till'); } catch (e) { toast(e.message, true); }
 };
 refresh(); setInterval(refresh, 1000);
 </script>

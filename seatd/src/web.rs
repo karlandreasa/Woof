@@ -1,66 +1,115 @@
-//! Webbgränssnittet: platser, enheter, språk/tangentbord och Moonlight-appar.
-//! Enkel HTTP (inget exponeras mot internet; nå det via LAN eller Tailscale)
-//! med inloggning: användare "woof", lösenordet i /var/lib/woof/web-password.
+//! Webbgränssnittet: platser, enheter, Moonlight, språk, ström, uppdateringar och lagring.
+//! Enkel HTTP, tänkt att nås via LAN eller Tailscale (inte direkt från internet).
+//! Inloggning: standard "admin" / "JesusRules!", ändras i webbgränssnittet.
 
-use crate::config::{DesktopConfig, SeatConfig};
+use crate::config::{DesktopConfig, PowerConfig, SeatConfig, StorageConfig, UpdateConfig};
 use crate::daemon::{Shared, WebCommand};
 use anyhow::{Context, Result};
 use base64::Engine;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
+pub const DEFAULT_USER: &str = "admin";
+pub const DEFAULT_PASSWORD: &str = "JesusRules!";
 
-pub fn password(path: &str) -> Result<String> {
-    if let Ok(p) = std::fs::read_to_string(path) {
-        let p = p.trim().to_string();
-        if !p.is_empty() {
-            return Ok(p);
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Auth {
+    user: String,
+    salt: String,
+    hash: String,
+}
+
+fn hash(salt: &str, password: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(salt.as_bytes());
+    h.update(b":");
+    h.update(password.as_bytes());
+    crate::packets::to_hex(&h.finalize())
+}
+
+fn random_salt() -> String {
+    let mut b = [0u8; 12];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        let _ = f.read_exact(&mut b);
+    }
+    crate::packets::to_hex(&b)
+}
+
+impl Auth {
+    fn new(user: &str, password: &str) -> Self {
+        let salt = random_salt();
+        Self {
+            user: user.into(),
+            hash: hash(&salt, password),
+            salt,
         }
     }
-    let mut bytes = [0u8; 12];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
-    let p: String = bytes
-        .iter()
-        .map(|b| ALPHABET[*b as usize % ALPHABET.len()] as char)
-        .collect();
-    if let Some(dir) = std::path::Path::new(path).parent() {
-        std::fs::create_dir_all(dir).ok();
+
+    fn load(path: &str) -> Self {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_else(|| Self::new(DEFAULT_USER, DEFAULT_PASSWORD))
     }
-    std::fs::write(path, format!("{p}\n"))?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    log::info!("nytt lösenord för webbgränssnittet sparat i {path}");
-    Ok(p)
+
+    fn save(&self, path: &str) -> Result<()> {
+        if let Some(dir) = std::path::Path::new(path).parent() {
+            std::fs::create_dir_all(dir).ok();
+        }
+        std::fs::write(path, serde_json::to_string_pretty(self)?)?;
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(())
+    }
+
+    fn check(&self, user: &str, password: &str) -> bool {
+        user == self.user && hash(&self.salt, password) == self.hash
+    }
+
+    fn is_default(&self) -> bool {
+        self.check(DEFAULT_USER, DEFAULT_PASSWORD)
+    }
+}
+
+/// Användare och lösenord ur ett "Authorization: Basic ..."-huvud.
+fn basic_credentials(value: &str) -> Option<(String, String)> {
+    let b64 = value.strip_prefix("Basic ")?;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .ok()?;
+    let text = String::from_utf8(raw).ok()?;
+    let (u, p) = text.split_once(':')?;
+    Some((u.to_string(), p.to_string()))
 }
 
 pub fn spawn(shared: Arc<Mutex<Shared>>) -> Result<()> {
-    let (listen, pw_file) = {
+    let (listen, auth_file) = {
         let s = shared.lock().unwrap();
-        (s.cfg.web.listen.clone(), s.cfg.web.password_file.clone())
+        (s.cfg.web.listen.clone(), s.cfg.web.auth_file.clone())
     };
     if listen.is_empty() {
         log::info!("webbgränssnittet är avstängt");
         return Ok(());
     }
-    let pw = password(&pw_file)?;
-    let expected = format!(
-        "Basic {}",
-        base64::engine::general_purpose::STANDARD.encode(format!("woof:{pw}"))
-    );
+    let auth = Arc::new(Mutex::new(Auth::load(&auth_file)));
     let server = tiny_http::Server::http(&listen)
         .map_err(|e| anyhow::anyhow!("kan inte lyssna på {listen}: {e}"))?;
-    log::info!("webbgränssnittet: http://{listen}/ (användare woof)");
+    log::info!("webbgränssnittet: http://{listen}/");
 
     std::thread::spawn(move || {
         for mut req in server.incoming_requests() {
-            let authorized = req
+            let creds = req
                 .headers()
                 .iter()
-                .any(|h| h.field.equiv("Authorization") && h.value.as_str() == expected);
+                .find(|h| h.field.equiv("Authorization"))
+                .and_then(|h| basic_credentials(h.value.as_str()));
+            let authorized = creds
+                .as_ref()
+                .is_some_and(|(u, p)| auth.lock().unwrap().check(u, p));
             if !authorized {
                 let resp = tiny_http::Response::from_string("Inloggning krävs")
                     .with_status_code(401)
@@ -75,7 +124,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>) -> Result<()> {
             let _ = req.as_reader().take(1 << 20).read_to_string(&mut body);
             let method = req.method().as_str().to_string();
             let url = req.url().to_string();
-            let result = handle(&shared, &method, &url, &body);
+            let result = handle(&shared, &auth, &auth_file, &method, &url, &body);
             let resp = match result {
                 Ok(Reply::Html(h)) => tiny_http::Response::from_string(h)
                     .with_header(header("Content-Type", "text/html; charset=utf-8")),
@@ -121,18 +170,51 @@ struct NameRequest {
     name: String,
 }
 
+#[derive(Deserialize)]
+struct LocalRequest {
+    name: String,
+    on: bool,
+}
+
+#[derive(Deserialize)]
+struct PairRequest {
+    secret: String,
+    pin: String,
+}
+
+#[derive(Deserialize)]
+struct AuthRequest {
+    current: String,
+    user: String,
+    password: String,
+}
+
 fn ok() -> Result<Reply> {
     Ok(Reply::Json(json!({ "ok": true })))
 }
 
-fn handle(shared: &Arc<Mutex<Shared>>, method: &str, url: &str, body: &str) -> Result<Reply> {
+fn handle(
+    shared: &Arc<Mutex<Shared>>,
+    auth: &Arc<Mutex<Auth>>,
+    auth_file: &str,
+    method: &str,
+    url: &str,
+    body: &str,
+) -> Result<Reply> {
     let path = url.split('?').next().unwrap_or("");
     let mut s = shared.lock().unwrap();
+    let cmd = |s: &mut Shared, c: WebCommand| {
+        s.commands.push(c);
+        ok()
+    };
     match (method, path) {
         ("GET", "/") => Ok(Reply::Html(INDEX_HTML.to_string())),
         ("GET", "/api/state") => {
             let mut v = s.view.clone();
             v["config_seats"] = json!(s.cfg.seats);
+            let a = auth.lock().unwrap();
+            v["auth_user"] = json!(a.user);
+            v["default_password"] = json!(a.is_default());
             Ok(Reply::Json(v))
         }
         ("POST", "/api/seats") => {
@@ -147,6 +229,30 @@ fn handle(shared: &Arc<Mutex<Shared>>, method: &str, url: &str, body: &str) -> R
             let d: DesktopConfig = serde_json::from_str(body).context("ogiltiga inställningar")?;
             s.update_cfg(|c| {
                 c.desktop = d;
+                Ok(())
+            })?;
+            ok()
+        }
+        ("POST", "/api/power") => {
+            let p: PowerConfig = serde_json::from_str(body).context("ogiltiga inställningar")?;
+            s.update_cfg(|c| {
+                c.power = p;
+                Ok(())
+            })?;
+            ok()
+        }
+        ("POST", "/api/updates/config") => {
+            let u: UpdateConfig = serde_json::from_str(body).context("ogiltiga inställningar")?;
+            s.update_cfg(|c| {
+                c.updates = u;
+                Ok(())
+            })?;
+            ok()
+        }
+        ("POST", "/api/storage") => {
+            let st: StorageConfig = serde_json::from_str(body).context("ogiltiga inställningar")?;
+            s.update_cfg(|c| {
+                c.storage = st;
                 Ok(())
             })?;
             ok()
@@ -185,23 +291,95 @@ fn handle(shared: &Arc<Mutex<Shared>>, method: &str, url: &str, body: &str) -> R
         }
         ("POST", "/api/seat/restart") => {
             let n: NameRequest = serde_json::from_str(body)?;
-            s.commands.push(WebCommand::RestartSeat(n.name));
-            ok()
+            cmd(&mut s, WebCommand::RestartSeat(n.name))
         }
-        ("POST", "/api/wolf/restart") => {
-            s.commands.push(WebCommand::RestartWolf);
-            ok()
+        ("POST", "/api/seat/local") => {
+            let l: LocalRequest = serde_json::from_str(body)?;
+            cmd(&mut s, WebCommand::SetLocal(l.name, l.on))
         }
+        ("POST", "/api/seat/kick") => {
+            let n: NameRequest = serde_json::from_str(body)?;
+            cmd(&mut s, WebCommand::KickMoonlight(n.name))
+        }
+        ("POST", "/api/wolf/restart") => cmd(&mut s, WebCommand::RestartWolf),
         ("POST", "/api/apps/delete") => {
             let n: NameRequest = serde_json::from_str(body)?;
-            s.commands.push(WebCommand::DeleteApp(n.name));
-            ok()
+            cmd(&mut s, WebCommand::DeleteApp(n.name))
         }
         ("POST", "/api/apps/add") => {
             let n: NameRequest = serde_json::from_str(body)?;
-            s.commands.push(WebCommand::AddApp(n.name));
+            cmd(&mut s, WebCommand::AddApp(n.name))
+        }
+        ("POST", "/api/pair") => {
+            let p: PairRequest = serde_json::from_str(body)?;
+            anyhow::ensure!(
+                p.pin.len() == 4 && p.pin.chars().all(|c| c.is_ascii_digit()),
+                "PIN-koden ska vara fyra siffror"
+            );
+            cmd(
+                &mut s,
+                WebCommand::Pair {
+                    secret: p.secret,
+                    pin: p.pin,
+                },
+            )
+        }
+        ("POST", "/api/unpair") => {
+            let n: NameRequest = serde_json::from_str(body)?;
+            cmd(&mut s, WebCommand::Unpair(n.name))
+        }
+        ("POST", "/api/updates/check") => cmd(&mut s, WebCommand::CheckUpdates),
+        ("POST", "/api/updates/apply") => cmd(&mut s, WebCommand::UpdateNow),
+        ("POST", "/api/reboot") => cmd(&mut s, WebCommand::Reboot),
+        ("POST", "/api/dev/seatd") => cmd(&mut s, WebCommand::DevSeatd),
+        ("POST", "/api/auth") => {
+            let r: AuthRequest = serde_json::from_str(body)?;
+            let mut a = auth.lock().unwrap();
+            anyhow::ensure!(
+                a.check(&a.user.clone(), &r.current),
+                "nuvarande lösenord stämmer inte"
+            );
+            anyhow::ensure!(
+                !r.user.trim().is_empty() && !r.user.contains(':'),
+                "användarnamnet får inte vara tomt eller innehålla kolon"
+            );
+            anyhow::ensure!(
+                r.password.chars().count() >= 6,
+                "lösenordet ska vara minst 6 tecken"
+            );
+            let new = Auth::new(r.user.trim(), &r.password);
+            new.save(auth_file)?;
+            *a = new;
             ok()
         }
         _ => anyhow::bail!("okänd adress {method} {path}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_login_and_change() {
+        let a = Auth::new(DEFAULT_USER, DEFAULT_PASSWORD);
+        assert!(a.check("admin", "JesusRules!"));
+        assert!(a.is_default());
+        assert!(!a.check("admin", "fel"));
+        let b = Auth::new("andreas", "hemligt123");
+        assert!(b.check("andreas", "hemligt123"));
+        assert!(!b.is_default());
+    }
+
+    #[test]
+    fn parses_basic_header() {
+        let v = format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode("admin:Jesus:Rules")
+        );
+        assert_eq!(
+            basic_credentials(&v),
+            Some(("admin".into(), "Jesus:Rules".into()))
+        );
     }
 }

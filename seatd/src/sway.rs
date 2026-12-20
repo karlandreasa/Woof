@@ -94,6 +94,20 @@ impl Sway {
             .collect())
     }
 
+    /// Tänder eller släcker en skärm (DPMS).
+    pub fn set_output_power(&self, output: &str, on: bool) -> Result<()> {
+        self.command(&format!(
+            "output {output} power {}",
+            if on { "on" } else { "off" }
+        ))
+    }
+
+    /// Stänger platsens visarfönster (om det finns kvar).
+    pub fn close_workspace(&self, workspace: &str) -> Result<()> {
+        let _ = self.command(&format!("[workspace=\"^{workspace}$\"] kill"));
+        Ok(())
+    }
+
     /// Finns det något fönster på arbetsytan?
     pub fn workspace_has_window(&self, workspace: &str) -> Result<bool> {
         let tree: Value = serde_json::from_str(&self.msg(&["-t", "get_tree", "-r"])?)?;

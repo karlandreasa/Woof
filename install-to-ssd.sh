@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installerar Woof-avbildningen på en extern disk med `bootc install to-disk`.
 # Fungerar från valfri Linux-dator (Bazzite, Fedora, Ubuntu, Arch ...) med Podman.
+# Disken formateras med btrfs (komprimering + dedup av identiska data).
 #
 # Skriptet visar vilken disk systemet är startat från och vilka diskar som finns,
 # låter dig välja, och vägrar skriva till systemdisken eller till monterade diskar.
@@ -159,7 +160,7 @@ podman run --rm --privileged --pid=host \
   -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
   --security-opt label=type:unconfined_t \
   "$IMAGE" \
-  bootc install to-disk --wipe "$TARGET"
+  bootc install to-disk --wipe --filesystem btrfs --karg rootflags=compress=zstd:1 "$TARGET"
 
 echo
 echo "Klart. Starta datorn från SSD:n via startmenyn (ofta F12, F8 eller Esc)."

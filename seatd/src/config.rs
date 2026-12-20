@@ -13,6 +13,12 @@ pub struct Config {
     pub desktop: DesktopConfig,
     #[serde(default)]
     pub web: WebConfig,
+    #[serde(default)]
+    pub power: PowerConfig,
+    #[serde(default)]
+    pub updates: UpdateConfig,
+    #[serde(default)]
+    pub storage: StorageConfig,
     #[serde(default, rename = "seat")]
     pub seats: Vec<SeatConfig>,
 }
@@ -87,16 +93,85 @@ pub struct WebConfig {
     /// Adress för webbgränssnittet. Tom sträng stänger av det.
     #[serde(default = "default_listen")]
     pub listen: String,
-    /// Fil med lösenordet (användarnamn "woof"). Skapas automatiskt.
-    #[serde(default = "default_password_file")]
-    pub password_file: String,
+    /// Fil med användarnamn och lösenord (hashat). Saknas den gäller standard.
+    #[serde(default = "default_auth_file")]
+    pub auth_file: String,
 }
 
 impl Default for WebConfig {
     fn default() -> Self {
         Self {
             listen: default_listen(),
-            password_file: default_password_file(),
+            auth_file: default_auth_file(),
+        }
+    }
+}
+
+/// Skärmsläckning och viloläge.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PowerConfig {
+    /// Släck en plats skärm efter så här många minuter utan inmatning (0 = aldrig).
+    #[serde(default = "default_screen_off")]
+    pub screen_off_minutes: u32,
+    /// Försätt datorn i viloläge när ingen plats eller Moonlight använts på så här
+    /// många minuter (0 = aldrig).
+    #[serde(default)]
+    pub suspend_minutes: u32,
+}
+
+impl Default for PowerConfig {
+    fn default() -> Self {
+        Self {
+            screen_off_minutes: default_screen_off(),
+            suspend_minutes: 0,
+        }
+    }
+}
+
+/// Automatiska uppdateringar av system, Wolf och skrivbordsavbildningar.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateConfig {
+    #[serde(default = "default_true")]
+    pub automatic: bool,
+    /// Tidsfönster (lokal tid, "HH:MM") då uppdateringar får göras.
+    #[serde(default = "default_window_start")]
+    pub window_start: String,
+    #[serde(default = "default_window_end")]
+    pub window_end: String,
+    /// Starta om automatiskt när en ny systemversion hämtats (bara om ingen använder datorn).
+    #[serde(default = "default_true")]
+    pub reboot: bool,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self {
+            automatic: true,
+            window_start: default_window_start(),
+            window_end: default_window_end(),
+            reboot: true,
+        }
+    }
+}
+
+/// Lagring: deduplicering av identiska block på btrfs (bees).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorageConfig {
+    #[serde(default = "default_true")]
+    pub dedup: bool,
+    /// Minne för bees hashtabell i MB (mer minne = hittar fler dubbletter på stora diskar).
+    #[serde(default = "default_dedup_mb")]
+    pub dedup_hash_mb: u32,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            dedup: true,
+            dedup_hash_mb: default_dedup_mb(),
         }
     }
 }
@@ -127,6 +202,12 @@ pub struct SeatConfig {
     /// Platsen får alla enheter som ingen regel pekar ut ("admin-skrivbordet").
     #[serde(default)]
     pub default: bool,
+    /// Visa platsen på sin skärm när Woof startar (annars bara via Moonlight).
+    #[serde(default = "default_true")]
+    pub local: bool,
+    /// PIN (siffror) som Moonlight-klienter måste ange för att hoppa in i platsen. Tom = ingen.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pin: String,
 }
 
 fn default_socket() -> String {
@@ -156,8 +237,30 @@ fn default_language() -> String {
 fn default_listen() -> String {
     "0.0.0.0:8090".into()
 }
-fn default_password_file() -> String {
-    "/var/lib/woof/web-password".into()
+fn default_auth_file() -> String {
+    "/var/lib/woof/web-auth.json".into()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_screen_off() -> u32 {
+    15
+}
+fn default_window_start() -> String {
+    "02:00".into()
+}
+fn default_window_end() -> String {
+    "03:00".into()
+}
+fn default_dedup_mb() -> u32 {
+    512
+}
+
+/// "HH:MM" -> minuter efter midnatt.
+pub fn parse_hhmm(s: &str) -> Option<u32> {
+    let (h, m) = s.split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
 }
 fn default_output() -> String {
     "*".into()
@@ -184,6 +287,8 @@ impl SeatConfig {
             audio_sink: String::new(),
             devices: vec![],
             default: true,
+            local: true,
+            pin: String::new(),
         }
     }
 }
@@ -243,6 +348,11 @@ impl Config {
                 s.height,
                 s.refresh
             );
+            anyhow::ensure!(
+                s.pin.len() <= 8 && s.pin.chars().all(|c| c.is_ascii_digit()),
+                "plats '{}': PIN får bara innehålla siffror (högst 8)",
+                s.name
+            );
             for rule in &s.devices {
                 crate::input::Rule::parse(rule).with_context(|| {
                     format!("plats '{}': ogiltig enhetsregel '{}'", s.name, rule)
@@ -266,6 +376,15 @@ impl Config {
             "ogiltig tangentbordsvariant"
         );
         anyhow::ensure!(ok_token(&self.desktop.language), "ogiltigt språk");
+        anyhow::ensure!(
+            parse_hhmm(&self.updates.window_start).is_some()
+                && parse_hhmm(&self.updates.window_end).is_some(),
+            "tidsfönstret för uppdateringar ska anges som TT:MM"
+        );
+        anyhow::ensure!(
+            (64..=8192).contains(&self.storage.dedup_hash_mb),
+            "dedup-minnet ska vara 64–8192 MB"
+        );
         Ok(())
     }
 
@@ -299,6 +418,10 @@ mod tests {
         assert_eq!(cfg.seats.len(), 1);
         assert!(cfg.seats[0].default);
         assert!(cfg.locale_env().contains(&"LANGUAGE=sv_SE".to_string()));
+        assert!(cfg.seats[0].local);
+        assert!(cfg.updates.automatic && cfg.storage.dedup);
+        assert_eq!(parse_hhmm("02:30"), Some(150));
+        assert_eq!(parse_hhmm("25:00"), None);
     }
 
     #[test]

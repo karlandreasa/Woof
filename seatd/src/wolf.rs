@@ -176,6 +176,80 @@ impl WolfClient {
         Ok(())
     }
 
+    // --- Lobbies (platsernas skrivbord, som Moonlight kan hoppa in i) ----------
+
+    pub fn lobbies(&self) -> Result<Vec<Value>> {
+        Ok(self.get("/api/v1/lobbies")?["lobbies"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    pub fn create_lobby(&self, req: &Value) -> Result<String> {
+        let v = self.post("/api/v1/lobbies/create", req)?;
+        v["lobby_id"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("Wolf returnerade inget lobby_id: {v}"))
+    }
+
+    pub fn stop_lobby(&self, lobby_id: &str, pin: Option<&[i16]>) -> Result<()> {
+        let mut body = json!({ "lobby_id": lobby_id });
+        if let Some(p) = pin {
+            body["pin"] = json!(p);
+        }
+        self.post("/api/v1/lobbies/stop", &body)?;
+        Ok(())
+    }
+
+    pub fn join_lobby(&self, lobby_id: &str, session_id: &str, pin: Option<&[i16]>) -> Result<()> {
+        let mut body = json!({ "lobby_id": lobby_id, "moonlight_session_id": session_id });
+        if let Some(p) = pin {
+            body["pin"] = json!(p);
+        }
+        self.post("/api/v1/lobbies/join", &body)?;
+        Ok(())
+    }
+
+    pub fn leave_lobby(&self, lobby_id: &str, session_id: &str) -> Result<()> {
+        self.post(
+            "/api/v1/lobbies/leave",
+            &json!({ "lobby_id": lobby_id, "moonlight_session_id": session_id }),
+        )?;
+        Ok(())
+    }
+
+    // --- Parning av Moonlight-klienter -----------------------------------------
+
+    /// (pair_secret, klientens IP) för Moonlight-klienter som väntar på PIN.
+    pub fn pending_pairings(&self) -> Result<Vec<(String, String)>> {
+        Ok(self.get("/api/v1/pair/pending")?["requests"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|r| {
+                Some((
+                    r["pair_secret"].as_str()?.to_string(),
+                    r["client_ip"].as_str()?.to_string(),
+                ))
+            })
+            .collect())
+    }
+
+    pub fn pair(&self, pair_secret: &str, pin: &str) -> Result<()> {
+        self.post(
+            "/api/v1/pair/client",
+            &json!({ "pair_secret": pair_secret, "pin": pin }),
+        )?;
+        Ok(())
+    }
+
+    pub fn unpair(&self, client_id: &str) -> Result<()> {
+        self.post("/api/v1/unpair/client", &json!({ "client_id": client_id }))?;
+        Ok(())
+    }
+
     pub fn running_sessions(&self) -> Result<Vec<String>> {
         Ok(self.get("/api/v1/sessions")?["sessions"]
             .as_array()
@@ -261,6 +335,16 @@ pub fn ensure_paired_clients(config_file: &Path, seats: &[String]) -> Result<boo
     Ok(true)
 }
 
+/// "1234" -> [1, 2, 3, 4] som Wolf vill ha lobby-PIN.
+pub fn pin_digits(pin: &str) -> Option<Vec<i16>> {
+    (!pin.is_empty()).then(|| {
+        pin.chars()
+            .filter_map(|c| c.to_digit(10))
+            .map(|d| d as i16)
+            .collect()
+    })
+}
+
 pub fn seat_cert(seat: &str) -> String {
     format!("woof-seat-{seat}")
 }
@@ -337,8 +421,6 @@ pub fn apply_network(runner: &mut Value, network: &str, mac: Option<&str>) -> Re
 pub struct LocalSessionSpec<'a> {
     pub seat: &'a str,
     pub client_id: &'a str,
-    /// Runner (Docker-definition) som ska köras i sessionen.
-    pub runner: Value,
     pub width: u32,
     pub height: u32,
     pub refresh: u32,
@@ -353,9 +435,9 @@ pub struct LocalSessionSpec<'a> {
 }
 
 /// Skapar en Wolf-session utan Moonlight-klient: bilden går okodad till en lokal
-/// visare via unixfdsink, ljudet till en PipeWire-utgång på värden, och appen körs
-/// som en runner i sessionen.
-pub fn start_local_session(wolf: &WolfClient, spec: &LocalSessionSpec) -> Result<String> {
+/// visare via unixfdsink och ljudet till en PipeWire-utgång på värden. Sessionen
+/// ansluts sedan till platsens lobby (där skrivbordet körs) med `join_lobby`.
+pub fn start_viewer_session(wolf: &WolfClient, spec: &LocalSessionSpec) -> Result<String> {
     let zero_hex = "00".repeat(16);
     let created = wolf.post(
         "/api/v1/sessions/add",
@@ -378,12 +460,14 @@ pub fn start_local_session(wolf: &WolfClient, spec: &LocalSessionSpec) -> Result
 
     // Bilden: Wolfs compositor -> vanligt minne (WOLF_USE_ZERO_COPY=FALSE) -> BGRx -> unixfdsink.
     let video_pipeline = format!(
-        "interpipesrc listen-to={{session_id}}_video is-live=true stream-sync=restart-ts \
+        "interpipesrc name=interpipesrc_{{session_id}}_video listen-to={{session_id}}_video \
+         is-live=true stream-sync=restart-ts \
          max-bytes=0 max-buffers=1 leaky-type=downstream ! videoconvert ! \
          video/x-raw,format=BGRx ! unixfdsink socket-path={}",
         spec.video_socket
     );
-    let audio_src = "interpipesrc listen-to={session_id}_audio is-live=true \
+    // Namnen behövs för att Wolf ska kunna byta källa till lobbyn när sessionen ansluts.
+    let audio_src = "interpipesrc name=interpipesrc_{session_id}_audio listen-to={session_id}_audio is-live=true \
          stream-sync=restart-ts max-bytes=0 max-buffers=3 block=false";
     let audio_pipeline = match spec.audio {
         Some((server, sink)) => format!(
@@ -454,15 +538,6 @@ pub fn start_local_session(wolf: &WolfClient, spec: &LocalSessionSpec) -> Result
     if let Some(e) = last_err {
         let _ = wolf.stop_session(&session_id);
         return Err(e.context("kunde inte starta sessionens bild/ljud"));
-    }
-
-    // Själva appen (t.ex. XFCE) som runner i sessionen, med platsens egna inställningar.
-    if let Err(e) = wolf.post(
-        "/api/v1/runners/start",
-        &json!({ "stop_stream_when_over": true, "runner": spec.runner, "session_id": session_id }),
-    ) {
-        let _ = wolf.stop_session(&session_id);
-        return Err(e.context("kunde inte starta appen i sessionen"));
     }
 
     // Wolf startar pipelinen först när den fått ett "ping" från klienten.

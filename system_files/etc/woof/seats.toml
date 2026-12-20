@@ -1,6 +1,6 @@
 # Woof: platser och inställningar.
 # Enklast att ändra i webbgränssnittet: http://<datorns-ip>:8090/
-# (användare "woof", lösenordet finns i /var/lib/woof/web-password).
+# (inloggning admin / JesusRules! tills du byter i webbgränssnittet).
 # Ändrar du filen för hand: sudo systemctl restart woof-seatd
 # Obs: webbgränssnittet skriver om filen, då försvinner kommentarerna.
 
@@ -15,6 +15,20 @@ language = "sv_SE.UTF-8"
 # Sätt till true om flera platser ska ha ljud via HDMI/DP på samma grafikkort.
 hdmi_pro_audio = false
 
+[power]
+screen_off_minutes = 15   # släck en plats skärm efter så många minuter utan aktivitet (0 = aldrig)
+suspend_minutes = 0       # viloläge när ingen använt datorn så många minuter (0 = aldrig)
+
+[updates]
+automatic = true
+window_start = "02:00"
+window_end = "03:00"
+reboot = true
+
+[storage]
+dedup = true              # kräver btrfs (install-to-ssd.sh formaterar så)
+dedup_hash_mb = 512
+
 # Admin-skrivbordet: första skärmen, får alla enheter som ingen regel pekar ut.
 [[seat]]
 name = "plats1"
@@ -24,6 +38,7 @@ height = 1080
 refresh = 60
 devices = []
 default = true
+local = true              # visa på skärmen vid start (annars bara via Moonlight)
 
 # Exempel på en andra plats:
 # [[seat]]
@@ -33,5 +48,6 @@ default = true
 # height = 1440
 # refresh = 60
 # audio_sink = ""            # tomt = skärmens HDMI/DP-ljud om möjligt
+# pin = "1234"               # PIN för Moonlight-klienter som hoppar in (tomt = ingen)
 # devices = ["usb:046d:c52b", "by-path:pci-0000:00:14.0-usb-0:2:*"]
 # default = false

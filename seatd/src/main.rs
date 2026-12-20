@@ -12,6 +12,7 @@ mod input;
 mod keymap;
 mod packets;
 mod sway;
+mod system;
 mod web;
 mod wolf;
 
@@ -122,7 +123,9 @@ fn run(cfg_path: &str) -> Result<()> {
         view: serde_json::json!({
             "seats": [], "outputs": [], "sinks": [], "devices": [], "moonlight_apps": [],
             "catalog": [], "messages": ["väntar på Wolf och Sway…"], "network": "",
-            "desktop": config::DesktopConfig::default(),
+            "desktop": config::DesktopConfig::default(), "power": config::PowerConfig::default(),
+            "updates_cfg": config::UpdateConfig::default(), "storage": config::StorageConfig::default(),
+            "updates": {}, "clients": [], "pending_pairings": [], "dedup_status": "",
         }),
         commands: vec![],
     }));

@@ -37,6 +37,14 @@ fi
 
 log "trådbundet nätverk via $dev"
 
+# Wake-on-LAN (magiskt paket) på nätverkskortet, så att datorn kan väckas ur viloläge.
+wol_mac="$(cat "/sys/class/net/$dev/address" 2>/dev/null || true)"
+conn="$(nmcli -g GENERAL.CONNECTION device show "$dev" 2>/dev/null || true)"
+if [[ -n "$conn" && "$conn" != "woof-shim" ]]; then
+    nmcli connection modify "$conn" 802-3-ethernet.wake-on-lan magic >/dev/null 2>&1 || true
+fi
+ethtool -s "$dev" wol g >/dev/null 2>&1 || true
+
 # Podman-nätverket: skapa om det om nätverkskortet är ett annat än förra gången.
 current_parent="$(podman network inspect woof-lan --format '{{index .Options "parent"}}' 2>/dev/null || true)"
 if [[ "$current_parent" != "$dev" ]]; then
@@ -62,3 +70,4 @@ fi
 nmcli connection up woof-shim >/dev/null 2>&1 || log "VARNING: kunde inte aktivera woof-shim"
 
 write_mode woof-lan
+[[ -n "$wol_mac" ]] && echo "WOOF_WOL_MAC=$wol_mac" >> "$ENV_FILE"
