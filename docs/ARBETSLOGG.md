@@ -1,0 +1,88 @@
+# Woof – arbetslogg
+
+Den här filen gör att arbetet kan tas upp igen i en ny chatt (oavsett Claude-plan) eller av
+någon annan. Den uppdateras efter varje arbetsrunda.
+
+**Fortsätta i en ny chatt:** "Läs `docs/ARBETSLOGG.md` och `README.md` i
+karlandreasa/Woof och fortsätt där vi slutade."
+
+Senast uppdaterad: 2026-12-21
+
+---
+
+## Mål (som Andreas formulerat dem)
+
+- En portabel USB-SSD (och Proxmox-VM med eget grafikkort) som gör en dator till flera helt
+  separata skrivbord: egen skärm, egna tangentbord/möss/handkontroller, eget ljud, egen
+  MAC/IP i nätverket och full kontakt med värden.
+- Bygger på Wolf (Games on Whales), helst som tillägg i stället för fork.
+- Vanlig datorkänsla: fönster som går att flytta, ändra storlek, maximera, minimera, Alt+Tab.
+  Ingen kiosk. Hellre helt skrivbord (XFCE) och spel därifrån.
+- Varje skrivbord ska kunna visas lokalt, via Moonlight eller båda; lokal visning ska kunna
+  slås av/på i farten. Datorn ska kunna köras utan skärm (bara Moonlight).
+- Allt styrs från ett webbgränssnitt (nås via LAN/Tailscale, inte internet).
+- Svenska som standard. Ctrl+Alt+Del ska fungera. Uppdateringar nattetid utan att störa.
+- Nvidia i första hand, men ska fungera på AMD/Intel och hybrid-laptops (MUX, APU + Nvidia).
+
+## Hur det är byggt (och varför)
+
+| Beslut | Varför |
+|---|---|
+| bootc-avbildning, bas `ghcr.io/ublue-os/silverblue-main:44` + `akmods-nvidia-open:main-44` | uBlue slutade bygga `base-nvidia` (nov 2026) och `base-main` (dec 2026). Deras image-template rekommenderar silverblue-main + akmods. Kärnan måste matcha akmods. GNOME finns med men används inte (gdm avstängd). |
+| Värden kör osynlig Sway (`woof-sway.service`, kiosk-mönster med PAMName=login) | Inget KDE/GNOME som äger skärmarna → inga problem med att "låna" skärmar (DRM-lease) eller att musen glider över. greetd valdes bort p.g.a. SELinux-risk på Fedora. |
+| Varje plats = en Wolf-**lobby** (`/api/v1/lobbies/create`, `stop_when_everyone_leaves=false`) | Skrivbordet lever oavsett vem som tittar. Lokal visning och Moonlight ansluter till samma lobby. woof-seatd kan startas om utan att skrivborden stängs. |
+| Lokal visning = Wolf-session (`sessions/add` + `sessions/start`) som ansluts till lobbyn | Bildpipelinen är egen: `interpipesrc name=interpipesrc_{session_id}_video ...` → `unixfdsink` → visare (`gst-launch ... waylandsink`) i helskärm på rätt Sway-skärm. Namnet på interpipesrc krävs för att Wolf ska kunna byta källa vid lobby-anslutning. |
+| Wolf startar pipelines först efter UDP-"ping" | Ignorerar `wait_for_ping`. woof-seatd skickar själv ping (16 byte hemlighet + 4 byte sekvens) till 48100/48200. |
+| `WOLF_USE_ZERO_COPY=FALSE` | Lokala skärmar behöver bildrutor i vanligt minne (`video/x-raw`). Kostar lite CPU. |
+| Fast "parad klient" per plats i Wolfs `config.toml` (`woof-seat-<plats>`) | Wolf sätter session-id = klient-id; utan unika klienter krockar platserna. |
+| Inmatning: EVIOCGRAB på värden → Moonlight-paket → `sessions/input` | Wolfs virtuella enheter används; tangentkoder Linux→Windows VK från inputtino (`seatd/src/keymap.rs`). Handkontroller som Xbox via CONTROLLER_ARRIVAL/MULTI. |
+| Ljud: lobbyns ljud → `pulsesink` mot värdens PipeWire via `/run/woof/pulse/native` | PipeWire för användaren `woof` lyssnar även där (conf.d). Automatisk koppling skärm→HDMI-ljud via skärmens modellnamn. |
+| Nätverk: macvlan `woof-lan` + DHCP (netavark-dhcp-proxy) + värd-shim `woof-shim` (NetworkManager) | Egen MAC/IP per skrivbord och värden når dem. På wifi: NAT (wifi godtar inte flera MAC). Fast MAC per plats (hash av namnet). |
+| Egna appavbildningar `woof-xfce`, `woof-steam` | Fedoras containrar saknar översättningar (`%_install_langs`); lägger till språk, xfce4-taskmanager, Alt+Tab/Ctrl+Shift+Esc i Steam Big Picture (Sway config.d). |
+| Uppdateringar sköts av woof-seatd | `bootc upgrade` + `podman auto-update` + pull av appavbildningar, i tidsfönster, bara om ingen använt datorn på 30 min. Basens egna auto-uppdateringar avstängda. |
+| Dedup: btrfs + zstd + bees | Installationen (`install-to-ssd.sh`) och qcow2 formaterar btrfs. bees styrs av woof-seatd (`beesd@<UUID>`). |
+| Snabbtest | *Build seatd (dev)* bygger statisk musl-binär som release `seatd-dev`; `/usr/libexec/woof/dev-seatd` installerar via `bootc usr-overlay` (till omstart). |
+
+## Status
+
+- **Byggs:** systemavbildning, appavbildningar och seatd-dev byggs grönt i GitHub Actions.
+- **Testat:** enhetstester (20 st), integrationstester mot låtsas-Wolf/låtsas-Sway
+  (lobbies, lokal av/på, Moonlight-koppla-från, parning, inloggning, återanvändning av lobby
+  efter omstart, omstart av lobby vid ändrad upplösning), skript lintade.
+- **Inte testat:** något på riktig hårdvara. Mest troligt att behöva justeras: JSON mot Wolfs
+  API, visarens bildformat, lobby-anslutningen, ljudet och nätverket (macvlan/shim/DHCP).
+- Webbgränssnitt: port 8090, standardinloggning `admin` / `JesusRules!` (ändras i GUI).
+
+## Nästa runda (beställt, inte påbörjat)
+
+1. **Skärmbevakning:** reagera på skärmar som kopplas in/ur (även MUX-byte) – flytta,
+   starta eller pausa lokal visning automatiskt.
+2. **Grafikkort per plats**, oberoende av fysisk skärm. Lägen: Automatiskt / visst kort /
+   Ingen styrning. Sätter lobbyns `wayland_render_node`/`runner_render_node` och
+   PRIME-variabler (`__NV_PRIME_RENDER_OFFLOAD`, `__GLX_VENDOR_LIBRARY_NAME`,
+   `__VK_LAYER_NV_optimus`, `DRI_PRIME`/`MESA_VK_DEVICE_SELECT`) i runnern.
+3. **Val av kodningskort för Moonlight** (`WOLF_ENCODER_NODE`), t.ex. Intel QuickSync.
+4. **Visa VRAM/RAM-användning** och varna när det börjar bli fullt.
+5. Ev. välja Sways huvudkort (`WLR_DRM_DEVICES`) automatiskt efter var skärmarna sitter.
+
+## Idéer för senare (inte beställda)
+
+- Grafikläge för MUX (envycontrol/supergfxctl), "gäller efter omstart".
+- Utökat skrivbord över flera skärmar för en plats (kräver ändringar i Wolf: flera
+  utgångar i gst-wayland-display, en ström per utgång) – "fas 2".
+- Ta en skärm med kortkommando (t.ex. Super+Ctrl+siffra).
+- Webbkamera och mikrofon per plats, vibration i handkontroller.
+- Direkt dma-buf-väg mellan kort i stället för via minne (prestanda).
+- Frysa oanvända platser (`podman pause`).
+
+## Kända begränsningar
+
+Se README → "Kända begränsningar".
+
+## Rundor
+
+| Datum | Runda |
+|---|---|
+| 2026-12-20 | Prototyp: bootc-avbildning, woof-seatd (bild + inmatning till lokala skärmar). |
+| 2026-12-20 | Fas 1: webbgränssnitt, ljud, handkontroller, sparad hemkatalog, svenska, eget nätverk, Ctrl+Alt+Del, appavbildningar. |
+| 2026-12-21 | Lobbies (lokalt + Moonlight), utan skärm, PIN, parning och inloggning i GUI, ström/WoL, uppdateringar, dedup, snabbtest. |

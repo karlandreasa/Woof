@@ -9,6 +9,7 @@ Woof är en bootc-avbildning (Fedora från Universal Blue + Nvidia) som installe
 USB-SSD och startar på vilken dator som helst, eller i en Proxmox-VM med eget grafikkort.
 
 > **Status: fas 1, ej provkörd på riktig hårdvara än.** Se [Kända begränsningar](#kända-begränsningar).
+> Beslut, status och nästa steg finns i [docs/ARBETSLOGG.md](docs/ARBETSLOGG.md).
 
 ## Vad som ingår
 
