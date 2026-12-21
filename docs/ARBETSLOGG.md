@@ -58,12 +58,18 @@ Senast uppdaterad: 2026-12-21
   med ISO:n:
   - Fungerar: installation, start, Sway, webbgränssnittet, att skärmarna hittas (efter att
     Secure Boot stängts av; med Secure Boot på laddades inte Nvidia-drivrutinen).
-  - Fungerade inte: inget skrivbord startade ("Lobby setup timed out" för alla appar).
-    Orsaken hittad via SSH, se *Rättat i testpaket* nedan.
-  - Testpaket ff29a6e (hämtning före skrivbord, SSH, knapprättelse) inlagt; SSH fungerar.
-- **Nästa steg just nu:** tryck *Hämta testpaket*, kontrollera att Wolf UI startar och
-  att `podman inspect wolf` visar `/dev/nvidia*` bland enheterna. Starta sedan om datorn och
-  kontrollera igen (Nvidia-rättelsen gäller framför allt uppstarten).
+  - Testpaket d453b4f (Nvidia-enheter, Wolfs konfigurationsmapp, woof-network) inlagt
+    2026-12-21: **första skrivbordet startar.** Wolf UI visades lokalt på DP-3, Wolf kodar med
+    Nvidia (`nvcodec` för H.264/H.265; AV1 i mjukvara), `woof-network` lyckas (läge woof-lan),
+    `config.toml` och platsernas klienter sparas på värden. XFCE
+    (`ghcr.io/games-on-whales/xfce:fedora`) startade i 3440×1440; första försöket stängdes
+    efter ~8 s av okänd anledning (containern togs bort med loggen), andra körs. Xwayland i
+    XFCE-containern loggar `BUG: pointer_enter_count == 0` (varning, inte krasch).
+  - Inte provat än: omstart av datorn med testpaketet inbyggt i systemavbildningen (Nvidia-
+    rättelsen gäller framför allt uppstarten), inmatning, ljud, Moonlight.
+- **Nästa steg just nu:** Andreas samlar fler ändringar innan systemavbildningen byggs.
+  Pusha med `[skip ci]` och starta *Build testpaket* för hand (`gh workflow run
+  build-testpaket.yml`) tills dess. Obs: systemavbildningen byggs ändå varje natt (10:05 UTC).
 - **Inte testat på hårdvara:** lokala skrivbord, Moonlight, ljud, handkontroller, nätverket
   (macvlan/shim/DHCP), ström, uppdateringar, dedup, testpaketet.
 - Webbgränssnitt: port 8090, standardinloggning `admin` / `JesusRules!` (ändras i GUI).
@@ -91,7 +97,7 @@ Feedback och önskemål från första provkörningen:
 - Gjort (testpaket): **SSH** i webbgränssnittet (Inställningar): publika nycklar för root,
   på/av. För felsökning, t.ex. med Claude Code; gästagenten är inlåst av SELinux och kan
   inte läsa loggar eller starta om tjänster.
-- Rättat i testpaket (inte provat än): **"Lobby setup timed out"** hade tre orsaker:
+- Rättat i testpaket (provat, fungerar): **"Lobby setup timed out"** hade tre orsaker:
   1. Wolf-containern fick inga `/dev/nvidia*` (CUDA "no device", EGL misslyckas, Wolfs
      compositor kraschar). Quadlet avgör `AddDevice=-…` när tjänsten genereras tidigt i
      uppstarten, innan enheterna finns, och tar då bort dem. Nu skriver `prepare.sh`
@@ -149,4 +155,4 @@ Se README → "Kända begränsningar".
 | 2026-12-21 | zstd-komprimering vid start när systemdisken är btrfs; nya avbildningar och ISO byggda. |
 | 2026-12-21 | Testpaket: snabb provning av woof-seatd + skript och systemfiler från webbgränssnittet. Första provkörning i Proxmox påbörjad. |
 | 2026-12-21 | Provkörning: Secure Boot-miss rättad, knapprättelse, hämtning före skrivbord, SSH i webbgränssnittet. |
-| 2026-12-21 | Felsökning via SSH: Nvidia-enheter till Wolf, Wolfs konfigurationsmapp, woof-network med Podman 5 (testpaket). |
+| 2026-12-21 | Felsökning via SSH: Nvidia-enheter till Wolf, Wolfs konfigurationsmapp, woof-network med Podman 5 (testpaket). Första skrivbordet (Wolf UI, sedan XFCE) startar i Proxmox-VM:en. |
