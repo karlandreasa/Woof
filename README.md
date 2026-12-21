@@ -102,7 +102,7 @@ serienummer. Disken formateras med **btrfs och zstd-komprimering** (krävs för 
 Starta sedan datorn från SSD:n via startmenyn (ofta F12, F8 eller Esc).
 **Secure Boot måste vara avstängt.**
 
-## 2a. Installera bredvid Windows (ISO)
+## 2b. Installera bredvid Windows (ISO)
 
 För en disk där Windows ska vara kvar, t.ex. i stället för en annan Linux-installation.
 
@@ -120,7 +120,7 @@ För en disk där Windows ska vara kvar, t.ex. i stället för en annan Linux-in
    startmenyns tangent eller ställ in standard i BIOS. Den gamla Linux-posten i startmenyn
    kan tas bort.
 
-## 2b. Installera i Proxmox (med eget grafikkort)
+## 2c. Installera i Proxmox (med eget grafikkort)
 
 Förutsätter att PCI-genomkoppling (IOMMU) redan fungerar på Proxmox-värden.
 
