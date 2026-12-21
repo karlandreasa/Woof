@@ -53,12 +53,21 @@ Senast uppdaterad: 2026-12-21
   (lobbies, lokal av/på, Moonlight-koppla-från, parning, inloggning, återanvändning av lobby
   efter omstart, omstart av lobby vid ändrad upplösning), testpaket-skriptet mot låtsad rot,
   skript lintade.
-- **Första provkörningen (2026-12-21):** installerat med ISO:n i en Proxmox-VM med
-  genomkopplat grafikkort. Första start: Sway kom upp (svart skärm med muspekare), andra
-  skärmen släckt (väntat: bara en plats från början), datorn arbetade (troligen första
-  hämtningen av Wolf, Nvidia-volym och appavbildningar). Ännu inget skrivbord sett.
-- **Inte testat:** något på riktig hårdvara. Mest troligt att behöva justeras: JSON mot Wolfs
-  API, visarens bildformat, lobby-anslutningen, ljudet och nätverket (macvlan/shim/DHCP).
+- **Första provkörningen (2026-12-21), Proxmox-VM med genomkopplat RTX 3060**, installerad
+  med ISO:n:
+  - Fungerar: installation, start, Sway, webbgränssnittet, att skärmarna hittas (efter att
+    Secure Boot stängts av; med Secure Boot på laddades inte Nvidia-drivrutinen).
+  - Fungerar inte än: inget skrivbord startar. Varje plats får "Lobby setup timed out" från
+    Wolf, för alla appar (se *Öppet fel* nedan). Skärmarna går i viloläge eftersom inget
+    skrivbord finns att visa.
+  - Testpaket ff29a6e (hämtning före skrivbord, SSH, knapprättelse) byggt; inte provat än.
+- **Nästa steg just nu:** slå på SSH i webbgränssnittet, logga in som root och läs
+  `journalctl -b -u wolf -u woof-seatd -u woof-prepare -u woof-network`, `podman ps -a`,
+  skrivbordscontainrarnas `podman logs`, `podman network ls` och `nvidia-smi`. Berätta vad du
+  hittat och föreslå en lösning innan något ändras. Gästagenten (`qm guest exec`) är inlåst av
+  SELinux och kan inte läsa loggar eller starta om tjänster.
+- **Inte testat på hårdvara:** lokala skrivbord, Moonlight, ljud, handkontroller, nätverket
+  (macvlan/shim/DHCP), ström, uppdateringar, dedup, testpaketet.
 - Webbgränssnitt: port 8090, standardinloggning `admin` / `JesusRules!` (ändras i GUI).
 - **Testa själv:** `seatd/tests/run-integration.sh` (efter `cargo build --release`) kör
   integrationstesterna mot låtsas-Wolf (`seatd/tests/mock_wolf.py`) och låtsas-Sway
@@ -70,7 +79,7 @@ Senast uppdaterad: 2026-12-21
 
 ## Nästa runda (beställt, inte påbörjat)
 
-Feedback från första provkörningen (samlas, inget ändrat än):
+Feedback och önskemål från första provkörningen:
 - **Värdnamn `woof`** i stället för Fedoras standard.
 - **AirPlay 2-mottagare per plats:** shairport-syncs officiella avbildning (AirPlay 2 + NQPTP
   + Avahi inbyggt) som container bredvid platsen, i platsens nätverk (egen IP krävs för
