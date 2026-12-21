@@ -1,0 +1,3 @@
+#!/bin/bash
+# Låtsas-kommando för tester: loggar argumenten.
+echo "$*" >> "${FAKE_CMD_LOG:-/dev/null}"

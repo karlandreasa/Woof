@@ -37,10 +37,11 @@ Det här är Woof – Wolf but tamed (SERVAND.se). Läs i den här ordningen inn
 cd seatd
 cargo fmt && cargo clippy --release && cargo test --release   # enhetstester
 cargo build --release && tests/run-integration.sh            # mot låtsas-Wolf och låtsas-Sway
+tests/test-testpaket.sh                                       # testpaket-skriptet mot låtsad rot
 shellcheck -S warning ../system_files/usr/libexec/woof/* ../build_files/build.sh ../install-to-ssd.sh
 ```
 
-Integrationstestet behöver bara Python 3.11+ och curl (ingen GPU, ingen riktig Wolf).
+Testerna behöver bara Python 3.11+ och curl (ingen GPU, ingen riktig Wolf, inget root).
 Systemavbildningen byggs i GitHub Actions; den går inte att starta i en vanlig
 utvecklingsmiljö utan grafikkort.
 
@@ -49,5 +50,10 @@ utvecklingsmiljö utan grafikkort.
 - *Build container image* (systemet) byggs vid push till `main` och varje natt, men **inte**
   när bara `*.md`, `docs/**` eller `seatd/tests/**` ändrats (`paths-ignore` i `build.yml`).
   Lägger du till nya filtyper som inte påverkar systemet: lägg till dem där också.
-- *Build seatd (dev)* körs vid ändringar i `seatd/**` (inklusive testerna).
+- *Build testpaket* körs vid ändringar i `seatd/**`, `system_files/**` och
+  `build_files/make-testpaket.sh`: testar, bygger statisk woof-seatd och packar testpaketet
+  (release `testpaket`, plus `seatd-dev` med bara binären för äldre system). På datorn läggs
+  det in med knappen *Hämta testpaket* (skriptet `system_files/usr/libexec/woof/testpaket`,
+  inbäddat i woof-seatd). Använd det för snabba provningar; en vanlig systembuild gör det
+  permanent.
 - *Build app images* körs vid ändringar i `apps/**` och varje måndag.

@@ -26,7 +26,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const WOOF_IMAGE_PREFIX: &str = "ghcr.io/karlandreasa/woof-";
-const DEV_SEATD: &str = "/usr/libexec/woof/dev-seatd";
+/// Testpaketet (skriptet bäddas in så att det fungerar även på system som saknar filen).
+const TESTPAKET_SCRIPT: &str = include_str!("../../system_files/usr/libexec/woof/testpaket");
+/// Woof-version (commit) som binären byggdes från; sätts av GitHub Actions.
+const WOOF_VERSION: &str = match option_env!("WOOF_VERSION") {
+    Some(v) => v,
+    None => "från systemavbildningen",
+};
 
 /// Woofs beständiga data (kan ändras med WOOF_STATE_DIR, används av testerna).
 fn state_dir() -> PathBuf {
@@ -66,7 +72,7 @@ pub enum WebCommand {
     CheckUpdates,
     UpdateNow,
     Reboot,
-    DevSeatd,
+    Testpaket,
 }
 
 /// Delas mellan huvudloopen och webbgränssnittet.
@@ -486,12 +492,7 @@ impl Daemon {
                         self.note("startar om datorn");
                         let _ = Command::new("systemctl").arg("reboot").status();
                     }
-                    WebCommand::DevSeatd => {
-                        self.note("hämtar testversion av woof-seatd (gäller till nästa omstart)");
-                        Command::new(DEV_SEATD)
-                            .spawn()
-                            .context("kunde inte starta dev-seatd")?;
-                    }
+                    WebCommand::Testpaket => self.start_testpaket()?,
                 }
                 Ok(())
             })();
@@ -1366,6 +1367,25 @@ impl Daemon {
 
     // --- Läge för webbgränssnittet ------------------------------------------------
 
+    /// Hämtar och lägger in testpaketet i en egen systemd-enhet, så att det kan starta om
+    /// woof-seatd utan att avbrytas.
+    fn start_testpaket(&mut self) -> Result<()> {
+        let script = run_dir().join("testpaket.sh");
+        std::fs::write(&script, TESTPAKET_SCRIPT).context("kunde inte skriva testpaket.sh")?;
+        let unit = format!("woof-testpaket-{}", input::now_ms() / 1000);
+        let ok = Command::new("systemd-run")
+            .args(["--quiet", "--collect", "--unit", &unit, "/bin/bash"])
+            .arg(&script)
+            .status()
+            .context("kunde inte starta systemd-run")?
+            .success();
+        if !ok {
+            anyhow::bail!("testpaketet kunde inte startas");
+        }
+        self.note("hämtar testpaketet (gäller till nästa omstart)");
+        Ok(())
+    }
+
     fn publish_view(&mut self) {
         if audio::available() {
             if let Ok(s) = audio::sinks() {
@@ -1473,6 +1493,10 @@ impl Daemon {
             "dedup_status": self.dedup_status,
             "network": network_mode(),
             "wol_mac": read_env(&network_env(), "WOOF_WOL_MAC"),
+            "woof_version": WOOF_VERSION,
+            "testpaket": std::fs::read_to_string(run_dir().join("testpaket.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok()),
             "moonlight_apps": apps,
             "catalog": catalog,
             "clients": clients,

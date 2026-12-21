@@ -146,9 +146,12 @@
     <button class="danger" id="reboot">Starta om datorn</button>
     <span class="status" id="updStatus"></span>
   </div>
-  <h3>Testversion</h3>
-  <p class="hint">Hämtar senaste woof-seatd från GitHub utan att bygga om hela systemet. Gäller tills datorn startas om.</p>
-  <div class="row"><button id="devSeatd">Hämta testversion av woof-seatd</button></div>
+  <h3>Testpaket</h3>
+  <p class="hint">Hämtar senaste woof-seatd och Woofs skript och systemfiler från GitHub, utan att
+  vänta på en ny systemversion. Bara det som ändrats läggs in, och bara berörda tjänster startas om
+  (ändras Wolf eller nätverket startas skrivborden om). Gäller tills datorn startas om.</p>
+  <div class="row"><button id="testpaket">Hämta testpaket</button>
+    <span class="status" id="testpaketStatus"></span></div>
 </section>
 
 <section id="inloggning">
@@ -272,6 +275,9 @@ function renderSettings() {
   const u = state.updates || {}, v = u.version;
   $('#version').textContent = v ? `Installerat: ${v.image} ${v.version || ''} (${v.digest})${v.staged ? ' · ny version hämtad, används efter omstart' : ''}${v.available ? ' · ny version finns' : ''}` : '';
   $('#updStatus').textContent = (u.running ? '⏳ ' : '') + (u.result || '');
+  const tp = state.testpaket;
+  $('#testpaketStatus').textContent = `woof-seatd: ${state.woof_version || '?'}` +
+    (tp ? ` · ${tp.state === 'klart' ? '' : tp.state === 'fel' ? '⚠ ' : '⏳ '}${tp.message}` : '');
   ['#checkUpd', '#applyUpd'].forEach(b => $(b).disabled = !!u.running);
   $('#log').innerHTML = [...state.messages, ...((u.log) || [])].reverse().map(m => `<li>${esc(m)}</li>`).join('');
 }
@@ -335,7 +341,7 @@ $('#saveUpd').onclick = post('/api/updates/config', () => ({ automatic: $('#auto
 $('#checkUpd').onclick = post('/api/updates/check', null, 'Söker…');
 $('#applyUpd').onclick = post('/api/updates/apply', null, 'Hämtar uppdateringar…');
 $('#reboot').onclick = async () => { if (confirm('Starta om datorn nu? Alla skrivbord stängs.')) post('/api/reboot', null, 'Startar om…')(); };
-$('#devSeatd').onclick = async () => { if (confirm('Hämta och starta testversionen av woof-seatd? Webbgränssnittet startas om.')) post('/api/dev/seatd', null, 'Hämtar testversion…')(); };
+$('#testpaket').onclick = async () => { if (confirm('Hämta och lägga in testpaketet? Webbgränssnittet startas om, och skrivborden om Wolf eller nätverket ändrats.')) post('/api/testpaket', null, 'Hämtar testpaket…')(); };
 $('#restartWolf').onclick = async () => { if (confirm('Alla skrivbord (även Moonlight) stängs och startas om. Fortsätta?')) post('/api/wolf/restart', null, 'Startar om Wolf…')(); };
 $('#addCatalog').onclick = post('/api/apps/add', () => ({ name: $('#catalog').value }), 'Lägger till');
 $('#saveAuth').onclick = async () => {

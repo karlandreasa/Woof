@@ -79,7 +79,7 @@ GitHub Actions bygger allt vid push till `main`:
 |---|---|---|
 | *Build container image* | `ghcr.io/karlandreasa/woof` (hela systemet) | lång |
 | *Build app images* | `woof-xfce`, `woof-steam` (bara när `apps/` ändras) | medel |
-| *Build seatd (dev)* | bara `woof-seatd`, som release `seatd-dev` (när `seatd/` ändras) | några minuter |
+| *Build testpaket* | `woof-seatd` + skript och systemfiler, som release `testpaket` (när `seatd/` eller `system_files/` ändras) | några minuter |
 | *Build disk images* (manuellt) | qcow2 och installations-ISO | lång |
 
 **Kontrollera att paketen `woof`, `woof-xfce` och `woof-steam` är publika** (GitHub →
@@ -190,12 +190,22 @@ att väcka (t.ex. från Moonlight på samma nätverk, eller Home Assistant).
 - **Tillbaka:** välj föregående version i startmenyn, eller `sudo bootc rollback`.
 - Inställningar (`/etc`) och data (`/var`: spel, hemkataloger, Wolf) behålls alltid.
 
-### Snabbt testa ändringar i woof-seatd
-Ändringar i `seatd/` byggs också som en fristående binär på några minuter (*Build seatd (dev)*).
-Knappen **Hämta testversion av woof-seatd** (eller `sudo /usr/libexec/woof/dev-seatd`) installerar
-den direkt. Den gäller tills datorn startas om; efter nästa systemuppdatering finns ändringen
-i systemet på riktigt. Ändringar i `apps/` (skrivborden) används av nya skrivbord när
-avbildningarna byggts; bara ändringar i själva systemet kräver att hela avbildningen byggs.
+### Snabbt testa ändringar (testpaket)
+Ändringar i `seatd/` och `system_files/` byggs också som ett testpaket på några minuter
+(*Build testpaket*). Knappen **Hämta testpaket** under *Uppdateringar* lägger in det direkt:
+- Bara filer som ändrats läggs in, och bara berörda tjänster startas om. Ändras Wolf eller
+  nätverket startas skrivborden om.
+- Filer under `/usr` läggs ovanpå det skrivskyddade systemet (`bootc usr-overlay`);
+  Wolfs Quadlet läggs i `/run/containers/systemd`.
+- Allt gäller **till nästa omstart**. Efter nästa systemuppdatering finns ändringarna i
+  systemet på riktigt.
+- Paket och dina inställningar (`/etc/woof/seats.toml`) ingår inte; nya paket kräver en
+  systemuppdatering.
+
+System installerade före testpaketet har i stället knappen *Hämta testversion av
+woof-seatd*. Tryck på den en gång, så får du en woof-seatd med testpaket-knappen.
+
+Ändringar i `apps/` (skrivborden) används av nya skrivbord när avbildningarna byggts.
 
 ### För hand
 `/etc/woof/seats.toml` (se kommentarerna i filen) och `sudo woof-seatd list` som visar

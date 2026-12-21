@@ -9,8 +9,10 @@ COPY system_files /system_files
 
 # woof-seatd (Rust)
 FROM docker.io/library/rust:1-bookworm AS seatd-build
-WORKDIR /src
-COPY seatd/ /src/
+WORKDIR /src/seatd
+COPY seatd/ /src/seatd/
+# Testpaket-skriptet bäddas in i woof-seatd (include_str!).
+COPY system_files/usr/libexec/woof/testpaket /src/system_files/usr/libexec/woof/testpaket
 RUN cargo build --release --locked && strip target/release/woof-seatd
 
 # Nvidias drivrutiner (open-varianten, Turing och nyare: RTX 20xx/30xx/40xx/50xx).
@@ -20,7 +22,7 @@ FROM ghcr.io/ublue-os/akmods-nvidia-open:main-44 AS nvidia-akmods
 # Basavbildning
 FROM ghcr.io/ublue-os/silverblue-main:44
 
-COPY --from=seatd-build /src/target/release/woof-seatd /usr/bin/woof-seatd
+COPY --from=seatd-build /src/seatd/target/release/woof-seatd /usr/bin/woof-seatd
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \

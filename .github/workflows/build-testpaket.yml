@@ -1,0 +1,67 @@
+---
+# Snabbt testpaket (några minuter): woof-seatd + Woofs skript och systemfiler, utan att vänta
+# på hela systemavbildningen. Hämtas på datorn med "Hämta testpaket" i webbgränssnittet
+# (Uppdateringar). Gäller till omstart. Se docs/ARBETSLOGG.md och AGENTS.md.
+#
+# Releaser:
+# - "testpaket": woof-testpaket.tar.gz (det som knappen hämtar).
+# - "seatd-dev": bara woof-seatd. Behövs för system byggda före testpaketet, där knappen
+#   heter "Hämta testversion av woof-seatd": den hämtar en woof-seatd som har testpaket-knappen.
+name: Build testpaket
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'seatd/**'
+      - 'system_files/**'
+      - 'build_files/make-testpaket.sh'
+      - '.github/workflows/build-testpaket.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: testpaket
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Test och bygg (musl, statisk)
+        working-directory: seatd
+        env:
+          WOOF_VERSION: ${{ github.sha }}
+        run: |
+          set -euxo pipefail
+          export WOOF_VERSION="${WOOF_VERSION::7}"
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get update -y && sudo apt-get install -y musl-tools
+          cargo test --release --locked
+          cargo build --release --locked
+          tests/run-integration.sh
+          tests/test-testpaket.sh
+          cargo build --release --locked --target x86_64-unknown-linux-musl
+          strip target/x86_64-unknown-linux-musl/release/woof-seatd
+          cp target/x86_64-unknown-linux-musl/release/woof-seatd ../woof-seatd
+          ../build_files/make-testpaket.sh ../woof-seatd ../woof-testpaket.tar.gz "$WOOF_VERSION"
+
+      - name: Publicera releaser
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euxo pipefail
+          publish() {
+            local tag="$1" title="$2" file="$3"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" --prerelease --title "$title" --notes "-" --target "${GITHUB_SHA}"
+            fi
+            gh release upload "$tag" "$file" --clobber
+            gh release edit "$tag" --notes "Senaste från main (${GITHUB_SHA::7}). Gäller till omstart på datorn."
+          }
+          publish testpaket "Woof testpaket" woof-testpaket.tar.gz
+          publish seatd-dev "woof-seatd testversion" woof-seatd

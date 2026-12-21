@@ -1,0 +1,133 @@
+#!/bin/bash
+# Woof testpaket: hämtar senaste woof-seatd och Woofs skript och systemfiler från GitHub
+# (release "testpaket", byggs av "Build testpaket" på några minuter) och lägger in dem utan
+# att bygga om hela systemet.
+#
+# - Filer under /usr läggs ovanpå det skrivskyddade systemet (bootc usr-overlay).
+# - Quadlet-filer (etc/containers/systemd) läggs i /run/containers/systemd, som går före /etc.
+# - Allt försvinner vid omstart; då gäller systemavbildningen igen.
+# - Bara de tjänster vars filer ändrats startas om. Ändras Wolf eller nätverket startas
+#   skrivborden om.
+# - Paket (dnf) och användarens inställningar (/etc/woof) ingår inte.
+#
+# Startas av woof-seatd (knappen "Hämta testpaket") via systemd-run, så att det överlever
+# att woof-seatd själv startas om. Inbäddat i woof-seatd, så det fungerar även på system
+# som saknar den här filen.
+#
+# För tester: WOOF_TESTPAKET_URL, WOOF_ROOT (rot att installera i), WOOF_STATUS,
+# WOOF_SYSTEMCTL och WOOF_BOOTC (kommandon som anropas).
+set -euo pipefail
+
+URL="${WOOF_TESTPAKET_URL:-https://github.com/karlandreasa/Woof/releases/download/testpaket/woof-testpaket.tar.gz}"
+ROOT="${WOOF_ROOT:-}"
+STATUS="${WOOF_STATUS:-/run/woof/testpaket.json}"
+SYSTEMCTL="${WOOF_SYSTEMCTL:-systemctl}"
+BOOTC="${WOOF_BOOTC:-bootc}"
+WORK="$(mktemp -d)"
+version=""
+
+log() { echo "woof-testpaket: $*"; }
+status() {
+    local msg="${2//\"/\'}"
+    mkdir -p "$(dirname "$STATUS")"
+    printf '{"state":"%s","message":"%s","version":"%s","time":"%s"}\n' \
+        "$1" "$msg" "$version" "$(date -Is)" > "$STATUS.tmp"
+    mv "$STATUS.tmp" "$STATUS"
+    log "$2"
+}
+fail() { status fel "$1"; exit 1; }
+trap 'rm -rf "$WORK"' EXIT
+trap 'status fel "Något gick fel (rad $LINENO), se journalctl -u woof-testpaket*"' ERR
+
+status hämtar "Hämtar testpaketet"
+curl -fsSL "$URL" -o "$WORK/paket.tar.gz" || fail "Kunde inte hämta $URL"
+tar -xzf "$WORK/paket.tar.gz" -C "$WORK" || fail "Testpaketet gick inte att packa upp"
+P="$WORK/woof-testpaket"
+[[ -f "$P/VERSION" && -f "$P/usr/bin/woof-seatd" ]] || fail "Testpaketet är ofullständigt"
+version="$(head -n1 "$P/VERSION")"
+chmod 0755 "$P/usr/bin/woof-seatd"
+usage="$("$P/usr/bin/woof-seatd" 2>&1 || true)"
+[[ "$usage" == *woof-seatd* ]] || fail "woof-seatd i testpaketet går inte att köra"
+
+# Vart en fil ska och vilken fil som gäller nu.
+dest_of() {
+    case "$1" in
+        usr/*) echo "$ROOT/$1" ;;
+        etc/containers/systemd/*) echo "$ROOT/run/containers/systemd/${1#etc/containers/systemd/}" ;;
+        *) echo "" ;;
+    esac
+}
+current_of() {
+    local d
+    d="$(dest_of "$1")"
+    if [[ "$1" == etc/* && ! -e "$d" ]]; then echo "$ROOT/$1"; else echo "$d"; fi
+}
+
+changed=()
+while IFS= read -r -d '' f; do
+    rel="${f#"$P"/}"
+    [[ -n "$(dest_of "$rel")" ]] || continue
+    cmp -s "$f" "$(current_of "$rel")" || changed+=("$rel")
+done < <(find "$P/usr" "$P/etc" -type f ! -name .gitkeep -print0 2>/dev/null | sort -z)
+
+if [[ ${#changed[@]} -eq 0 ]]; then
+    status klart "Testpaketet $version är redan inlagt, inget att ändra"
+    exit 0
+fi
+log "ändrade filer: ${changed[*]}"
+
+# /usr skrivbart (till omstart)
+if grep -q '^usr/' <<<"$(printf '%s\n' "${changed[@]}")"; then
+    if ! touch "$ROOT/usr/.woof-write-test" 2>/dev/null; then
+        status lägger_in "Gör /usr tillfälligt skrivbart"
+        "$BOOTC" usr-overlay >/dev/null || fail "bootc usr-overlay misslyckades"
+    fi
+    rm -f "$ROOT/usr/.woof-write-test"
+fi
+
+status lägger_in "Lägger in ${#changed[@]} fil(er)"
+declare -A restart=()
+reload=0 firewall=0 sysusers=0 tmpfiles=0
+for rel in "${changed[@]}"; do
+    d="$(dest_of "$rel")"
+    mkdir -p "$(dirname "$d")"
+    cp --preserve=mode "$P/$rel" "$d.woof-ny"
+    mv "$d.woof-ny" "$d"
+    case "$rel" in
+        usr/bin/woof-seatd | usr/lib/systemd/system/woof-seatd.service)
+            restart[woof-seatd]=1 ;;
+        usr/libexec/woof/prepare.sh | usr/lib/systemd/system/woof-prepare.service | etc/containers/systemd/wolf.container)
+            restart[woof-prepare]=1; restart[wolf]=1; restart[woof-seatd]=1 ;;
+        usr/libexec/woof/network.sh | usr/lib/systemd/system/woof-network.service)
+            restart[woof-network]=1; restart[wolf]=1; restart[woof-seatd]=1 ;;
+        usr/libexec/woof/sway-session | usr/share/woof/* | usr/share/pipewire/* | usr/lib/systemd/system/woof-sway.service)
+            restart[woof-sway]=1; restart[woof-seatd]=1 ;;
+        usr/lib/firewalld/*) firewall=1 ;;
+        usr/lib/sysusers.d/*) sysusers=1 ;;
+        usr/lib/tmpfiles.d/*) tmpfiles=1 ;;
+    esac
+    case "$rel" in
+        usr/lib/systemd/* | etc/containers/systemd/*) reload=1 ;;
+    esac
+done
+
+[[ $sysusers -eq 1 ]] && { systemd-sysusers || log "VARNING: systemd-sysusers misslyckades"; }
+[[ $tmpfiles -eq 1 ]] && { systemd-tmpfiles --create || log "VARNING: systemd-tmpfiles misslyckades"; }
+[[ $firewall -eq 1 ]] && { firewall-cmd --reload >/dev/null || log "VARNING: firewall-cmd --reload misslyckades"; }
+[[ $reload -eq 1 ]] && "$SYSTEMCTL" daemon-reload
+
+started=()
+for unit in woof-network woof-prepare wolf woof-sway woof-seatd; do
+    [[ -n "${restart[$unit]:-}" ]] || continue
+    if [[ "$unit" == woof-seatd ]]; then
+        # Sist: status skrivs före, eftersom woof-seatd läser den när den startat.
+        started+=("$unit")
+        status klart "Testpaketet $version inlagt (${#changed[@]} fil(er)), startade om: ${started[*]}. Gäller till omstart."
+        "$SYSTEMCTL" restart "$unit.service"
+        exit 0
+    fi
+    status lägger_in "Startar om $unit"
+    "$SYSTEMCTL" restart "$unit.service"
+    started+=("$unit")
+done
+status klart "Testpaketet $version inlagt (${#changed[@]} fil(er))${started:+, startade om: ${started[*]}}. Gäller till omstart."
