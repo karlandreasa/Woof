@@ -67,9 +67,31 @@ Senast uppdaterad: 2026-12-21
     XFCE-containern loggar `BUG: pointer_enter_count == 0` (varning, inte krasch).
   - Inte provat än: omstart av datorn med testpaketet inbyggt i systemavbildningen (Nvidia-
     rättelsen gäller framför allt uppstarten), inmatning, ljud, Moonlight.
-- **Nästa steg just nu:** Andreas samlar fler ändringar innan systemavbildningen byggs.
-  Pusha med `[skip ci]` och starta *Build testpaket* för hand (`gh workflow run
-  build-testpaket.yml`) tills dess. Obs: systemavbildningen byggs ändå varje natt (10:05 UTC).
+- **XFCE kraschar** (hittat 2026-12-21, inte rättat): `games-on-whales/xfce:fedora` (Fedora 45)
+  laddar ikoner med glycin, som kör bildladdarna i en `bwrap`-sandlåda. I containern
+  fungerar inte `bwrap` ("setuid use of bubblewrap is not supported") och glycins egen
+  kontroll missar det. Ikoner saknas, xfce4-panel, xfdesktop, skärmsläckaren och till sist
+  xfce4-session kraschar (SIGABRT via GTK/libwnck), så skrivbordet startas om gång på gång.
+  **Förslag:** woof-seatd sätter `GLYCIN_DISABLE_SANDBOX=i-know-the-risks` i alla skrivbords
+  miljö (som `LANG`/`XKB_*`), finns i glycin-core/src/util.rs.
+- **Laggig lokal bild** (25–30 bilder/s, fördröjd mus) i 3440×1440: processorn räcker inte.
+  Wolf ~150 % CPU (bilden kopieras från grafikkortet till minnet och konverteras på
+  processorn, eftersom `WOLF_USE_ZERO_COPY=FALSE` och lobbyns `video/x-raw`), `bees` ~90 %
+  (går igenom nyhämtade avbildningar), Sway ~35 %. Antagandet "kostar lite CPU" i
+  besluten nedan stämmer inte vid hög upplösning.
+- **Nästa steg (plan, inte godkänd än):**
+  1. glycin-rättelsen ovan; 2. bees bara när datorn inte används (som uppdateringarna);
+  3. prov på VM:en: extra lobby via Wolfs API med `video_producer_buffer_caps` DMABuf
+     (bilden stannar i grafikkortets minne) och en egen visare, inklusive urkoppling och
+     inkoppling av skärmen. Okänt om Wolfs compositor kan lämna DMABuf på Nvidia (med
+     zero-copy använder Wolf annars CUDA-minne). Om det fungerar: DMABuf när skärm och
+     rendering sitter på samma kort, kopiering som reserv (hybrid-laptops), och
+     skärmbevakningen (punkt 1 nedan) behövs samtidigt, eftersom visaren måste stängas
+     snyggt när skärmen försvinner.
+  - Pushas med `[skip ci]` + *Build testpaket* för hand tills Andreas vill bygga
+    systemavbildningen (som ändå byggs varje natt 10:05 UTC).
+  - Öppen fråga till Andreas: prova ändringar direkt på maskinen över SSH i stället för
+    via testpaket (se svaret i chatten 2026-12-21).
 - **Inte testat på hårdvara:** lokala skrivbord, Moonlight, ljud, handkontroller, nätverket
   (macvlan/shim/DHCP), ström, uppdateringar, dedup, testpaketet.
 - Webbgränssnitt: port 8090, standardinloggning `admin` / `JesusRules!` (ändras i GUI).
@@ -156,3 +178,4 @@ Se README → "Kända begränsningar".
 | 2026-12-21 | Testpaket: snabb provning av woof-seatd + skript och systemfiler från webbgränssnittet. Första provkörning i Proxmox påbörjad. |
 | 2026-12-21 | Provkörning: Secure Boot-miss rättad, knapprättelse, hämtning före skrivbord, SSH i webbgränssnittet. |
 | 2026-12-21 | Felsökning via SSH: Nvidia-enheter till Wolf, Wolfs konfigurationsmapp, woof-network med Podman 5 (testpaket). Första skrivbordet (Wolf UI, sedan XFCE) startar i Proxmox-VM:en. |
+| 2026-12-21 | Felsökning: XFCE kraschar (glycin/bwrap), laggig lokal bild (kopiering via minnet, bees). Plan för DMABuf-prov; paus till 2026-12-22. |
