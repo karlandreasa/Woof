@@ -18,6 +18,14 @@ Det här är Woof – Wolf but tamed (SERVAND.se). Läs i den här ordningen inn
 - **Var ärlig om vad som är testat.** Inget i Woof är provkört på riktig hårdvara förrän
   arbetsloggen säger det.
 - Committa och pusha till `main` när Andreas bett om det; inga PR:er behövs.
+- **Prova direkt på maskinen först** (Andreas beslut 2026-12-21). Med SSH som root till
+  testdatorn: kopiera ändrade skript och tjänstefiler (`/usr` är upplåst med
+  `bootc usr-overlay`, Quadlet i `/run/containers/systemd`), bygg woof-seatd i en container
+  och kopiera binären, eller prova direkt mot Wolfs API. Starta om bara berörda tjänster.
+  Ändringarna försvinner vid omstart. Testpaketet är bara reserv när något inte går att
+  prova direkt; Andreas använder det inte själv. Först när det fungerar och Andreas
+  godkänt: in i repot, testerna nedan, commit och push. Skriv i arbetsloggen vad som ligger
+  på maskinen men inte i repot.
 
 ## Struktur
 

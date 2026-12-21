@@ -45,6 +45,7 @@ Senast uppdaterad: 2026-12-21
 | Diskbygget körs på Ubuntu 24.04, artefakter `woof-qcow2` och `woof-anaconda-iso` | Ubuntu 26.04 nekar osbuilds monteringar (ublue-os/image-template#269). Mallens artefakter hade samma namn och skrev över varandra. qcow2-storleken anges med `customizations.disk` eftersom `customizations.filesystem` inte fungerar med btrfs. |
 | zstd-komprimering slås på vid start (`prepare.sh`: `mount -o remount,compress=zstd:1 /var` om btrfs och inte redan komprimerat) | ISO-installationen sätter inte komprimering själv. Remount påverkar hela filsystemet. Ingen kärnparameter i avbildningen, eftersom den skulle göra att andra filsystem inte går att montera. Ingen komprimering i efterhand (`btrfs defrag` tar bort dedup-delningen). |
 | Nvidia-enheter till Wolf via `/run/woof/wolf-devices.env` (`PodmanArgs=$WOOF_WOLF_DEVICES`), inte `AddDevice=-…` | Quadlet avgör `-` ("finns enheten?") när tjänsten genereras, före Nvidia-drivrutinen, och tar då bort enheterna. `prepare.sh` körs före Wolf och vet vilka som finns; på AMD/Intel blir variabeln tom. |
+| Prova direkt på maskinen över SSH, testpaket som reserv | Andreas beslut 2026-12-21: att hämta ett testpaket för varje prov är ett onödigt steg. Ändringar går in i repot först när de fungerar och är godkända. |
 | Testpaket för snabba provningar | *Build testpaket* (några minuter) packar woof-seatd + `system_files` (utom `/etc/woof`). Knappen *Hämta testpaket* kör `usr/libexec/woof/testpaket` (inbäddat i woof-seatd, via `systemd-run` så att det överlever omstart av woof-seatd): bara ändrade filer, `/usr` via `bootc usr-overlay`, Quadlet i `/run/containers/systemd`, bara berörda tjänster startas om. Gäller till omstart. Andreas ville slippa vänta på hela systembygget vid varje ändring; en vanlig build per runda gör ändringarna permanenta. |
 
 ## Status
@@ -88,10 +89,10 @@ Senast uppdaterad: 2026-12-21
      rendering sitter på samma kort, kopiering som reserv (hybrid-laptops), och
      skärmbevakningen (punkt 1 nedan) behövs samtidigt, eftersom visaren måste stängas
      snyggt när skärmen försvinner.
-  - Pushas med `[skip ci]` + *Build testpaket* för hand tills Andreas vill bygga
-    systemavbildningen (som ändå byggs varje natt 10:05 UTC).
-  - Öppen fråga till Andreas: prova ändringar direkt på maskinen över SSH i stället för
-    via testpaket (se svaret i chatten 2026-12-21).
+  - **Arbetssätt från 2026-12-22:** prova direkt på maskinen över SSH (se AGENTS.md);
+    testpaket bara som reserv. In i repot först när det fungerar och Andreas godkänt.
+    Pusha med `[skip ci]` tills Andreas vill bygga systemavbildningen (som ändå byggs
+    varje natt 10:05 UTC).
 - **Inte testat på hårdvara:** lokala skrivbord, Moonlight, ljud, handkontroller, nätverket
   (macvlan/shim/DHCP), ström, uppdateringar, dedup, testpaketet.
 - Webbgränssnitt: port 8090, standardinloggning `admin` / `JesusRules!` (ändras i GUI).
