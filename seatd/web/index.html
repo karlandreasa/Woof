@@ -220,7 +220,7 @@ function renderRuntime() {
     const ml = s.moonlight > 0 ? `${s.moonlight} ansluten <button data-kick="${esc(name)}">Koppla från</button>` : '<span class="status">ingen</span>';
     return `<tr><td>${esc(name)}${s.config.default ? ' <span class="status">(admin)</span>' : ''}</td>
       <td class="status ${/fel/.test(s.status) ? 'err' : ''}">${esc(s.status)}</td><td>${local}</td><td>${ml}</td>
-      <td><button data-restart="${esc(name)}" ${s.running ? '' : 'disabled'}>Starta om skrivbordet</button></td></tr>`;
+      <td><button data-restart="${esc(name)}">Starta om skrivbordet</button></td></tr>`;
   }).join('');
 }
 

@@ -78,6 +78,12 @@ Feedback från första provkörningen (samlas, inget ändrat än):
   webbgränssnittet, syns som eget program med eget reglage i skrivbordets ljudmixer. På
   wifi (NAT) kan bara en plats vara mottagare.
 
+- **Hämta skrivbordsavbildningen innan skrivbordet skapas** (förslag): första gången tog
+  hämtningen längre än Wolfs ~20 s väntan → "Lobby setup timed out".
+- **Varning om Secure Boot** (förslag): med Secure Boot på laddas inte Nvidia-drivrutinen och
+  Sway kör på firmware-bildbufferten ("Unknown"-skärm). Hände vid första provkörningen.
+- Rättat direkt: *Starta om skrivbordet* var gråad just när platsen stoppats efter fel.
+
 Sedan tidigare:
 
 1. **Skärmbevakning:** reagera på skärmar som kopplas in/ur (även MUX-byte) – flytta,
