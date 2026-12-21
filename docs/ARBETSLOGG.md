@@ -42,11 +42,12 @@ Senast uppdaterad: 2026-12-21
 | Uppdateringar sköts av woof-seatd | `bootc upgrade` + `podman auto-update` + pull av appavbildningar, i tidsfönster, bara om ingen använt datorn på 30 min. Basens egna auto-uppdateringar avstängda. |
 | Dedup: btrfs + zstd + bees | Installationen (`install-to-ssd.sh`) och qcow2 formaterar btrfs. bees styrs av woof-seatd (`beesd@<UUID>`). |
 | Systembygget hoppar över ändringar i `*.md`, `docs/**`, `seatd/tests/**` | Ändringar i dokumentation och tester ska inte ge en ny systemavbildning (och därmed en uppdatering) i onödan. |
+| Diskbygget körs på Ubuntu 24.04, artefakter `woof-qcow2` och `woof-anaconda-iso` | Ubuntu 26.04 nekar osbuilds monteringar (ublue-os/image-template#269). Mallens artefakter hade samma namn och skrev över varandra. qcow2-storleken anges med `customizations.disk` eftersom `customizations.filesystem` inte fungerar med btrfs. |
 | Snabbtest | *Build seatd (dev)* bygger statisk musl-binär som release `seatd-dev`; `/usr/libexec/woof/dev-seatd` installerar via `bootc usr-overlay` (till omstart). |
 
 ## Status
 
-- **Byggs:** systemavbildning, appavbildningar och seatd-dev byggs grönt i GitHub Actions.
+- **Byggs:** systemavbildning, appavbildningar, seatd-dev och diskavbildningar (ISO ca 5,1 GB, qcow2 ca 4,6 GB) byggs grönt i GitHub Actions.
 - **Testat:** enhetstester (20 st), integrationstester mot låtsas-Wolf/låtsas-Sway
   (lobbies, lokal av/på, Moonlight-koppla-från, parning, inloggning, återanvändning av lobby
   efter omstart, omstart av lobby vid ändrad upplösning), skript lintade.
@@ -99,3 +100,4 @@ Se README → "Kända begränsningar".
 | 2026-12-21 | Lobbies (lokalt + Moonlight), utan skärm, PIN, parning och inloggning i GUI, ström/WoL, uppdateringar, dedup, snabbtest. |
 | 2026-12-21 | Dokumentation för fortsatt arbete: AGENTS.md, docs/WOLF-API.md, integrationstester i repot och i CI. |
 | 2026-12-21 | Systembygget körs inte längre vid ändringar i bara dokumentation och tester. |
+| 2026-12-21 | Diskbygget rättat (ISO och qcow2 byggs), README: installation bredvid Windows med ISO. |

@@ -102,11 +102,29 @@ serienummer. Disken formateras med **btrfs och zstd-komprimering** (krävs för 
 Starta sedan datorn från SSD:n via startmenyn (ofta F12, F8 eller Esc).
 **Secure Boot måste vara avstängt.**
 
+## 2a. Installera bredvid Windows (ISO)
+
+För en disk där Windows ska vara kvar, t.ex. i stället för en annan Linux-installation.
+
+1. Ta en säkerhetskopia. Ha **BitLocker-återställningsnyckeln** till hands: Windows frågar
+   ofta efter den när Secure Boot stängs av.
+2. Kör *Build disk images* i Actions och ladda ner artefakten `woof-anaconda-iso` (ca 5 GB).
+   Skriv ISO:n till ett USB-minne (minst 8 GB) med Fedora Media Writer, balenaEtcher eller
+   Rufus i dd-läge.
+3. Stäng av Secure Boot och starta från USB-minnet. Installationsprogrammet är Fedoras
+   (Anaconda).
+4. *Installation Destination* → disken → *Automatic* → *Reclaim space*: ta bort **bara**
+   den gamla Linux-installationens partitioner. Rör inte Windows (NTFS) eller
+   EFI-partitionen. Välj schemat **Btrfs** (krävs för dedup).
+5. Woof hamnar i datorns startmeny bredvid Windows Boot Manager. Välj system med
+   startmenyns tangent eller ställ in standard i BIOS. Den gamla Linux-posten i startmenyn
+   kan tas bort.
+
 ## 2b. Installera i Proxmox (med eget grafikkort)
 
 Förutsätter att PCI-genomkoppling (IOMMU) redan fungerar på Proxmox-värden.
 
-1. Kör *Build disk images* och ladda ner `qcow2`-artefakten (btrfs). Lägg gärna in din
+1. Kör *Build disk images* och ladda ner artefakten `woof-qcow2` (btrfs). Lägg gärna in din
    SSH-nyckel i `disk_config/disk.toml` först.
 2. Skapa en VM: *Machine* `q35`, *BIOS* `OVMF (UEFI)` med EFI-disk **utan** förregistrerade
    nycklar (Secure Boot av), *CPU* `host` (minst 4 kärnor), minst 8 GB minne, ingen disk i
@@ -197,7 +215,7 @@ mot Wolfs API, visarens bildformat, lobby-anslutningen och nätverket.
 - **Ändrat tangentbord/språk** gäller nya skrivbord; starta om platserna för att ändra de som körs.
 - **Viloläge** avbryter pågående nedladdningar (t.ex. i Steam). Hibernation stöds inte.
 - **Dedup** kräver att disken installerats med btrfs (installationsskriptet och qcow2 gör det;
-  ISO-installationen kan använda ett annat filsystem).
+  i ISO-installationen väljer du Btrfs själv). Med ISO:n blir det ingen zstd-komprimering.
 - **Inte med än:** webbkamera och mikrofon per plats, vibration i handkontroller, VRAM-varning.
 - **Wolfs zero-copy är avstängt** (`WOLF_USE_ZERO_COPY=FALSE`) för att lokala skärmar ska få
   bildrutorna i vanligt minne. Det kostar lite CPU, även för Moonlight.
