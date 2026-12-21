@@ -10,6 +10,19 @@ chmod 1777 /run/woof
 
 log() { echo "woof-prepare: $*"; }
 
+# --- Komprimering: zstd på systemdisken om den är btrfs ------------------------
+# Gäller hela filsystemet (alla undervolymer) och bara det som skrivs efter detta.
+# ISO-installationen sätter det inte själv; installationsskriptet gör det redan via kärnan.
+if [[ "$(findmnt -no FSTYPE /var 2>/dev/null)" == btrfs ]]; then
+    if findmnt -no OPTIONS /var | grep -q 'compress'; then
+        log "systemdisken är redan komprimerad ($(findmnt -no OPTIONS /var | grep -o 'compress[^,]*'))"
+    elif mount -o remount,compress=zstd:1 /var; then
+        log "slog på zstd-komprimering för systemdisken"
+    else
+        log "VARNING: kunde inte slå på zstd-komprimering"
+    fi
+fi
+
 # --- Render node: Nvidia om det finns, annars första grafikkortet ------------
 render_node=""
 fallback=""
