@@ -215,7 +215,8 @@ mot Wolfs API, visarens bildformat, lobby-anslutningen och nätverket.
 - **Ändrat tangentbord/språk** gäller nya skrivbord; starta om platserna för att ändra de som körs.
 - **Viloläge** avbryter pågående nedladdningar (t.ex. i Steam). Hibernation stöds inte.
 - **Dedup** kräver att disken installerats med btrfs (installationsskriptet och qcow2 gör det;
-  i ISO-installationen väljer du Btrfs själv). Med ISO:n blir det ingen zstd-komprimering.
+  i ISO-installationen väljer du Btrfs själv). zstd-komprimering slås på automatiskt vid start
+  när systemdisken är btrfs.
 - **Inte med än:** webbkamera och mikrofon per plats, vibration i handkontroller, VRAM-varning.
 - **Wolfs zero-copy är avstängt** (`WOLF_USE_ZERO_COPY=FALSE`) för att lokala skärmar ska få
   bildrutorna i vanligt minne. Det kostar lite CPU, även för Moonlight.

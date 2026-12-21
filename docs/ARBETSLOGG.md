@@ -43,6 +43,7 @@ Senast uppdaterad: 2026-12-21
 | Dedup: btrfs + zstd + bees | Installationen (`install-to-ssd.sh`) och qcow2 formaterar btrfs. bees styrs av woof-seatd (`beesd@<UUID>`). |
 | Systembygget hoppar över ändringar i `*.md`, `docs/**`, `seatd/tests/**` | Ändringar i dokumentation och tester ska inte ge en ny systemavbildning (och därmed en uppdatering) i onödan. |
 | Diskbygget körs på Ubuntu 24.04, artefakter `woof-qcow2` och `woof-anaconda-iso` | Ubuntu 26.04 nekar osbuilds monteringar (ublue-os/image-template#269). Mallens artefakter hade samma namn och skrev över varandra. qcow2-storleken anges med `customizations.disk` eftersom `customizations.filesystem` inte fungerar med btrfs. |
+| zstd-komprimering slås på vid start (`prepare.sh`: `mount -o remount,compress=zstd:1 /var` om btrfs och inte redan komprimerat) | ISO-installationen sätter inte komprimering själv. Remount påverkar hela filsystemet. Ingen kärnparameter i avbildningen, eftersom den skulle göra att andra filsystem inte går att montera. Ingen komprimering i efterhand (`btrfs defrag` tar bort dedup-delningen). |
 | Snabbtest | *Build seatd (dev)* bygger statisk musl-binär som release `seatd-dev`; `/usr/libexec/woof/dev-seatd` installerar via `bootc usr-overlay` (till omstart). |
 
 ## Status
@@ -101,3 +102,4 @@ Se README → "Kända begränsningar".
 | 2026-12-21 | Dokumentation för fortsatt arbete: AGENTS.md, docs/WOLF-API.md, integrationstester i repot och i CI. |
 | 2026-12-21 | Systembygget körs inte längre vid ändringar i bara dokumentation och tester. |
 | 2026-12-21 | Diskbygget rättat (ISO och qcow2 byggs), README: installation bredvid Windows med ISO. |
+| 2026-12-21 | zstd-komprimering vid start när systemdisken är btrfs; nya avbildningar och ISO byggda. |
