@@ -1,7 +1,16 @@
 # Diskavbildning (qcow2/raw) för t.ex. Proxmox. Disken växer vid behov upp till storleken nedan.
-[[customizations.filesystem]]
-mountpoint = "/"
+# Med btrfs fungerar inte customizations.filesystem; storleken anges per partition i stället.
+[[customizations.disk.partitions]]
+type = "btrfs"
 minsize = "64 GiB"
+
+[[customizations.disk.partitions.subvolumes]]
+name = "root"
+mountpoint = "/"
+
+[[customizations.disk.partitions.subvolumes]]
+name = "var"
+mountpoint = "/var"
 
 # Lägg till din publika SSH-nyckel här innan du bygger, för att kunna logga in som root:
 # [[customizations.user]]
