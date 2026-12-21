@@ -166,6 +166,12 @@ fn default_rule_kind() -> String {
 }
 
 #[derive(Deserialize)]
+struct SshRequest {
+    enabled: bool,
+    keys: String,
+}
+
+#[derive(Deserialize)]
 struct NameRequest {
     name: String,
 }
@@ -333,6 +339,16 @@ fn handle(
         ("POST", "/api/reboot") => cmd(&mut s, WebCommand::Reboot),
         // /api/dev/seatd: äldre namn, så att gamla sidor som ligger kvar i webbläsaren fungerar.
         ("POST", "/api/testpaket" | "/api/dev/seatd") => cmd(&mut s, WebCommand::Testpaket),
+        ("POST", "/api/ssh") => {
+            let r: SshRequest = serde_json::from_str(body)?;
+            cmd(
+                &mut s,
+                WebCommand::Ssh {
+                    enabled: r.enabled,
+                    keys: r.keys,
+                },
+            )
+        }
         ("POST", "/api/auth") => {
             let r: AuthRequest = serde_json::from_str(body)?;
             let mut a = auth.lock().unwrap();

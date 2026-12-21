@@ -78,8 +78,18 @@ Feedback från första provkörningen (samlas, inget ändrat än):
   webbgränssnittet, syns som eget program med eget reglage i skrivbordets ljudmixer. På
   wifi (NAT) kan bara en plats vara mottagare.
 
-- **Hämta skrivbordsavbildningen innan skrivbordet skapas** (förslag): första gången tog
-  hämtningen längre än Wolfs ~20 s väntan → "Lobby setup timed out".
+- Gjort (testpaket): **skrivbordsavbildningen hämtas innan skrivbordet skapas** (woof-seatd
+  kör `podman pull` i bakgrunden, platsen visar "hämtar skrivbordet…"). Wolf väntar bara ~20 s
+  vid `lobbies/create`.
+- Gjort (testpaket): **SSH** i webbgränssnittet (Inställningar): publika nycklar för root,
+  på/av. För felsökning, t.ex. med Claude Code; gästagenten är inlåst av SELinux och kan
+  inte läsa loggar eller starta om tjänster.
+- **Öppet fel:** "Lobby setup timed out" för alla appar (även Wolf UI och bouncing ball),
+  inte bara woof-xfce, och utan nätverkstrafik. Orsaken okänd tills loggarna kan läsas.
+  Misstankar: runner-containern startar inte (t.ex. macvlan-nätverket `woof-lan`/DHCP eller
+  Nvidia-volymen), eller Wolfs bildyta kommer inte igång på Nvidia.
+- **Upplösning:** föreslå skärmens egen upplösning i stället för 1920×1080; utan skärm
+  (eller när den kopplas bort) 1920×1080.
 - **Varning om Secure Boot** (förslag): med Secure Boot på laddas inte Nvidia-drivrutinen och
   Sway kör på firmware-bildbufferten ("Unknown"-skärm). Hände vid första provkörningen.
 - Rättat direkt: *Starta om skrivbordet* var gråad just när platsen stoppats efter fel.
@@ -125,3 +135,4 @@ Se README → "Kända begränsningar".
 | 2026-12-21 | Diskbygget rättat (ISO och qcow2 byggs), README: installation bredvid Windows med ISO. |
 | 2026-12-21 | zstd-komprimering vid start när systemdisken är btrfs; nya avbildningar och ISO byggda. |
 | 2026-12-21 | Testpaket: snabb provning av woof-seatd + skript och systemfiler från webbgränssnittet. Första provkörning i Proxmox påbörjad. |
+| 2026-12-21 | Provkörning: Secure Boot-miss rättad, knapprättelse, hämtning före skrivbord, SSH i webbgränssnittet. |

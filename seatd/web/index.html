@@ -127,6 +127,16 @@
     <span class="status" id="net"></span>
     <button class="danger" id="restartWolf">Starta om Wolf och alla skrivbord</button>
   </div>
+  <h3>Fjärrinloggning (SSH)</h3>
+  <p class="hint">För felsökning, t.ex. med Claude Code. Logga in som <code>root</code> med en
+  publik nyckel (en per rad, t.ex. innehållet i <code>~/.ssh/id_ed25519.pub</code>). Lösenord
+  fungerar inte. Släpp inte ut port 22 på internet.</p>
+  <textarea id="sshKeys" rows="3" style="width:100%" placeholder="ssh-ed25519 AAAA… namn@dator"></textarea>
+  <div class="row">
+    <label><input type="checkbox" id="sshOn"> SSH påslaget</label>
+    <button class="primary" id="saveSsh">Spara</button>
+    <span class="status" id="sshStatus"></span>
+  </div>
 </section>
 
 <section id="uppdateringar">
@@ -275,6 +285,9 @@ function renderSettings() {
   const u = state.updates || {}, v = u.version;
   $('#version').textContent = v ? `Installerat: ${v.image} ${v.version || ''} (${v.digest})${v.staged ? ' · ny version hämtad, används efter omstart' : ''}${v.available ? ' · ny version finns' : ''}` : '';
   $('#updStatus').textContent = (u.running ? '⏳ ' : '') + (u.result || '');
+  const ssh = state.ssh || {};
+  $('#sshStatus').textContent = ssh.enabled ? 'påslaget' : 'avstängt';
+  if (!sshLoaded && state.ssh) { $('#sshKeys').value = ssh.keys || ''; $('#sshOn').checked = !!ssh.enabled; sshLoaded = true; }
   const tp = state.testpaket;
   $('#testpaketStatus').textContent = `woof-seatd: ${state.woof_version || '?'}` +
     (tp ? ` · ${tp.state === 'klart' ? '' : tp.state === 'fel' ? '⚠ ' : '⏳ '}${tp.message}` : '');
@@ -344,6 +357,11 @@ $('#reboot').onclick = async () => { if (confirm('Starta om datorn nu? Alla skri
 $('#testpaket').onclick = async () => { if (confirm('Hämta och lägga in testpaketet? Webbgränssnittet startas om, och skrivborden om Wolf eller nätverket ändrats.')) post('/api/testpaket', null, 'Hämtar testpaket…')(); };
 $('#restartWolf').onclick = async () => { if (confirm('Alla skrivbord (även Moonlight) stängs och startas om. Fortsätta?')) post('/api/wolf/restart', null, 'Startar om Wolf…')(); };
 $('#addCatalog').onclick = post('/api/apps/add', () => ({ name: $('#catalog').value }), 'Lägger till');
+let sshLoaded = false;
+$('#saveSsh').onclick = async () => {
+  try { await api('/api/ssh', { enabled: $('#sshOn').checked, keys: $('#sshKeys').value }); toast('SSH sparat'); }
+  catch (e) { toast(e.message, true); }
+};
 $('#saveAuth').onclick = async () => {
   try {
     await api('/api/auth', { current: $('#curPw').value, user: $('#newUser').value.trim(), password: $('#newPw').value });

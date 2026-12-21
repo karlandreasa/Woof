@@ -5,7 +5,7 @@
 #   cargo build --release --manifest-path seatd/Cargo.toml
 #   seatd/tests/run-integration.sh
 #
-# Kontrollerar: lobbies skapas per plats (med PIN), lokal session ansluts, plats utan skärm
+# Kontrollerar: skrivbordsavbildningen hämtas före första skrivbordet, lobbies skapas per plats (med PIN), lokal session ansluts, plats utan skärm
 # körs bara via Moonlight, lokal visning av/på, Moonlight-parning, koppla från Moonlight,
 # inloggning och byte av lösenord, återanvändning av lobby efter omstart och att lobbyn
 # startas om när upplösningen ändras.
@@ -18,10 +18,11 @@ command -v curl >/dev/null || { echo "curl saknas"; exit 1; }
 
 T="$(mktemp -d)"
 PORT=18091
-export MOCK_LOG="$T/wolf.log" FAKE_SWAY_LOG="$T/sway.log"
-export WOOF_STATE_DIR="$T/state" WOOF_RUN_DIR="$T/run"
-mkdir -p "$T/bin" "$T/state" "$T/run" "$T/sockets"
+export MOCK_LOG="$T/wolf.log" FAKE_SWAY_LOG="$T/sway.log" FAKE_PODMAN_LOG="$T/podman.log" FAKE_PODMAN_DIR="$T/images"
+export WOOF_STATE_DIR="$T/state" WOOF_RUN_DIR="$T/run" WOOF_SSH_DIR="$T/ssh"
+mkdir -p "$T/bin" "$T/state" "$T/run" "$T/sockets" "$T/images"
 cp "$HERE/fake-swaymsg" "$T/bin/swaymsg"
+cp "$HERE/fake-podman" "$T/bin/podman"
 printf 'config_version = 7\npaired_clients = []\n' > "$T/wolfcfg.toml"
 
 write_config() {
@@ -55,7 +56,7 @@ EOF
 }
 
 PIDS=()
-cleanup() { kill "${PIDS[@]}" 2>/dev/null || true; rm -rf "$T"; }
+cleanup() { kill "${PIDS[@]}" 2>/dev/null || true; [[ -n "${KEEP:-}" ]] && echo "behåller $T" || rm -rf "$T"; }
 trap cleanup EXIT
 
 fails=0
@@ -77,8 +78,13 @@ sleep 0.5
 
 echo "== Första start"
 write_config 1920
+AUTH="admin:JesusRules!"
 run_seatd
-sleep 8
+sleep 5
+check "väntar på att skrivbordet hämtas" 'state | grep -q "hämtar skrivbordet"'
+check "inga lobbies innan hämtningen är klar" '[[ "$(grep -ac LOBBY-CREATE "$MOCK_LOG")" == 0 ]]'
+sleep 15
+check "avbildningen hämtas bara en gång" '[[ "$(grep -c "podman pull" "$FAKE_PODMAN_LOG")" == 1 ]]'
 AUTH="admin:x"
 check "fel lösenord nekas" '[[ "$(curl -s -o /dev/null -w "%{http_code}" -u admin:x http://127.0.0.1:$PORT/api/state)" == 401 ]]'
 AUTH="admin:JesusRules!"
@@ -108,6 +114,15 @@ check "plats2 lokal på igen" '[[ "$(seat_field plats2 local_on)" == True ]]'
 post /api/pair '{"secret":"abc","pin":"1234"}'
 sleep 1
 check "parning skickas till Wolf" 'grep -aq "PAIRED.*1234" "$MOCK_LOG"'
+
+echo "== SSH"
+post /api/ssh '{"enabled":false,"keys":"ssh-ed25519 AAAATEST test@dator\nskräp"}'
+check "ogiltig nyckel nekas" '[[ ! -e "$T/ssh/authorized_keys" ]]'
+post /api/ssh '{"enabled":false,"keys":"ssh-ed25519 AAAATEST test@dator"}'
+sleep 2
+sleep 1
+check "nyckel sparas" 'grep -q AAAATEST "$T/ssh/authorized_keys"'
+check "nyckel syns i gränssnittet" 'state | grep -q AAAATEST'
 
 echo "== Inloggning"
 post /api/auth '{"current":"JesusRules!","user":"andreas","password":"hemligt1"}'

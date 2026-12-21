@@ -46,6 +46,11 @@ fn run_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|_| "/run/woof".into())
 }
+fn ssh_dir() -> PathBuf {
+    std::env::var("WOOF_SSH_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| "/root/.ssh".into())
+}
 fn apps_marker() -> PathBuf {
     state_dir().join("moonlight-apps-initialized")
 }
@@ -67,12 +72,20 @@ pub enum WebCommand {
     RestartWolf,
     DeleteApp(String),
     AddApp(String),
-    Pair { secret: String, pin: String },
+    Pair {
+        secret: String,
+        pin: String,
+    },
     Unpair(String),
     CheckUpdates,
     UpdateNow,
     Reboot,
     Testpaket,
+    /// Fjärrinloggning med SSH-nyckel (root, bara nyckel).
+    Ssh {
+        enabled: bool,
+        keys: String,
+    },
 }
 
 /// Delas mellan huvudloopen och webbgränssnittet.
@@ -119,6 +132,8 @@ struct SeatRt {
     tx: Sender<Outgoing>,
     pad_mask: Arc<AtomicU16>,
     restarts: u32,
+    /// Väntar på att skrivbordsavbildningen hämtas.
+    pulling: bool,
     last_viewer_launch: Instant,
     last_ctrl_alt_del: Option<Instant>,
     status: String,
@@ -156,6 +171,20 @@ pub struct Daemon {
     dedup_status: String,
     /// Senaste aktivitet totalt (ms), inkl. Moonlight och uppvaknande.
     last_any_activity_ms: u64,
+    /// Skrivbordsavbildningar som hämtas i bakgrunden: avbildning → None (pågår) eller
+    /// Some(resultat). Wolf väntar bara ~20 s när ett skrivbord skapas, så första
+    /// hämtningen måste vara klar innan.
+    pulls: Arc<Mutex<HashMap<String, PullState>>>,
+}
+
+/// None: hämtning pågår, Some: klar (med resultat).
+type PullState = Option<Result<(), String>>;
+
+/// Utfall av att starta en plats skrivbord.
+enum LobbyStart {
+    Ready,
+    /// Skrivbordsavbildningen hämtas fortfarande; försök igen senare (räknas inte som fel).
+    Pulling(String),
 }
 
 pub fn network_mode() -> String {
@@ -214,6 +243,7 @@ impl Daemon {
             updates: Arc::new(Mutex::new(UpdateState::default())),
             dedup_status: String::new(),
             last_any_activity_ms: input::now_ms(),
+            pulls: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -493,6 +523,7 @@ impl Daemon {
                         let _ = Command::new("systemctl").arg("reboot").status();
                     }
                     WebCommand::Testpaket => self.start_testpaket()?,
+                    WebCommand::Ssh { enabled, keys } => self.apply_ssh(enabled, &keys)?,
                 }
                 Ok(())
             })();
@@ -662,6 +693,7 @@ impl Daemon {
                 tx,
                 pad_mask: Arc::new(AtomicU16::new(0)),
                 restarts: 0,
+                pulling: false,
                 last_viewer_launch: Instant::now(),
                 last_ctrl_alt_del: None,
                 status: "startar".into(),
@@ -702,11 +734,26 @@ impl Daemon {
 
     /// Startar platsens skrivbord (lobby) och, om den ska visas lokalt, den lokala visningen.
     fn start_seat(&mut self, idx: usize) {
-        if let Err(e) = self.ensure_lobby(idx) {
-            let name = self.seats[idx].cfg.name.clone();
-            self.seats[idx].status = format!("fel: {e:#}");
-            self.note(format!("plats '{name}': {e:#}"));
-            return;
+        match self.ensure_lobby(idx) {
+            Ok(LobbyStart::Ready) => self.seats[idx].pulling = false,
+            Ok(LobbyStart::Pulling(image)) => {
+                if !self.seats[idx].pulling {
+                    let name = self.seats[idx].cfg.name.clone();
+                    self.note(format!(
+                        "plats '{name}': hämtar skrivbordet {image} (första gången kan ta en stund)"
+                    ));
+                }
+                self.seats[idx].pulling = true;
+                self.seats[idx].status = format!("hämtar skrivbordet ({image})…");
+                return;
+            }
+            Err(e) => {
+                self.seats[idx].pulling = false;
+                let name = self.seats[idx].cfg.name.clone();
+                self.seats[idx].status = format!("fel: {e:#}");
+                self.note(format!("plats '{name}': {e:#}"));
+                return;
+            }
         }
         if self.seats[idx].local_on {
             self.start_local_logged(idx);
@@ -742,7 +789,7 @@ impl Daemon {
 
     /// Återanvänder platsens lobby om den redan körs med samma inställningar
     /// (t.ex. efter omstart av woof-seatd), annars skapas en ny.
-    fn ensure_lobby(&mut self, idx: usize) -> Result<()> {
+    fn ensure_lobby(&mut self, idx: usize) -> Result<LobbyStart> {
         let name = self.seats[idx].cfg.name.clone();
         let key = self.lobby_key(&self.seats[idx].cfg.clone());
         let running: Vec<String> = self
@@ -757,7 +804,7 @@ impl Daemon {
                     log::info!("plats '{name}': återanvänder skrivbordet {id}");
                     self.seats[idx].lobby_id = Some(id);
                     self.seats[idx].lobby_key = key;
-                    return Ok(());
+                    return Ok(LobbyStart::Ready);
                 }
                 let pin = wolf::pin_digits(&self.seats[idx].cfg.pin);
                 let _ = self.wolf.stop_lobby(&id, pin.as_deref());
@@ -778,6 +825,11 @@ impl Daemon {
             runner["name"] = json!(format!("WoofSeat-{name}"));
         }
         self.customize_runner(&mut runner, Some(&wolf::seat_mac(&name)))?;
+        if let Some(image) = runner["image"].as_str() {
+            if !self.image_ready(image)? {
+                return Ok(LobbyStart::Pulling(image.to_string()));
+            }
+        }
 
         let render = read_env(&wolf_env(), "WOLF_RENDER_NODE")
             .unwrap_or_else(|| "/dev/dri/renderD128".into());
@@ -809,7 +861,56 @@ impl Daemon {
         self.remember_lobby(&name, &id, &key);
         self.seats[idx].lobby_id = Some(id);
         self.seats[idx].lobby_key = key;
-        Ok(())
+        Ok(LobbyStart::Ready)
+    }
+
+    /// Finns avbildningen lokalt? Om inte startas hämtningen i bakgrunden och false
+    /// returneras tills den är klar. Ett misslyckat försök ger fel (och nytt försök nästa gång).
+    fn image_ready(&mut self, image: &str) -> Result<bool> {
+        // Lås upp innan grenarna nedan (de låser igen).
+        let state = self.pulls.lock().unwrap().get(image).cloned();
+        if let Some(state) = state {
+            return match state {
+                None => Ok(false),
+                Some(res) => {
+                    self.pulls.lock().unwrap().remove(image);
+                    res.map(|_| true)
+                        .map_err(|e| anyhow::anyhow!("kunde inte hämta {image}: {e}"))
+                }
+            };
+        }
+        match Command::new("podman")
+            .args(["image", "exists", image])
+            .status()
+        {
+            Ok(st) if st.success() => return Ok(true),
+            Ok(_) => {}
+            Err(e) => {
+                // Utan podman (t.ex. i tester) får Wolf hämta själv.
+                log::debug!("kan inte kontrollera {image}: {e}");
+                return Ok(true);
+            }
+        }
+        self.pulls.lock().unwrap().insert(image.to_string(), None);
+        let pulls = self.pulls.clone();
+        let image = image.to_string();
+        std::thread::spawn(move || {
+            log::info!("hämtar {image}");
+            let res = match Command::new("podman")
+                .args(["pull", "--quiet", &image])
+                .output()
+            {
+                Ok(o) if o.status.success() => Ok(()),
+                Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            match &res {
+                Ok(()) => log::info!("hämtade {image}"),
+                Err(e) => log::error!("kunde inte hämta {image}: {e}"),
+            }
+            pulls.lock().unwrap().insert(image, Some(res));
+        });
+        Ok(false)
     }
 
     fn stop_lobby(&mut self, idx: usize) {
@@ -994,6 +1095,11 @@ impl Daemon {
                 .as_ref()
                 .and_then(|id| lobbies.iter().find(|l| l["id"] == id.as_str()).cloned());
             let Some(lobby) = lobby else {
+                if self.seats[i].pulling {
+                    // Väntar på hämtningen: inte ett fel.
+                    self.start_seat(i);
+                    continue;
+                }
                 if self.seats[i].restarts >= 5 {
                     self.seats[i].status =
                         "stoppad efter upprepade fel (starta om i webbgränssnittet)".into();
@@ -1386,6 +1492,62 @@ impl Daemon {
         Ok(())
     }
 
+    /// Slår på/av SSH och skriver root:s publika nycklar. sshd tillåter bara nyckel för
+    /// root (Fedoras standard), så inget lösenord behövs eller fungerar.
+    fn apply_ssh(&mut self, enabled: bool, keys: &str) -> Result<()> {
+        let keys: Vec<&str> = keys
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        for k in &keys {
+            anyhow::ensure!(
+                k.starts_with("ssh-") || k.starts_with("ecdsa-") || k.starts_with("sk-"),
+                "ser inte ut som en publik SSH-nyckel: {}",
+                k.chars().take(30).collect::<String>()
+            );
+        }
+        anyhow::ensure!(
+            !enabled || !keys.is_empty(),
+            "lägg in minst en publik nyckel först"
+        );
+        let dir = ssh_dir();
+        std::fs::create_dir_all(&dir).context("kunde inte skapa .ssh")?;
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        let file = dir.join("authorized_keys");
+        let mut text = keys.join("\n");
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        std::fs::write(&file, text).context("kunde inte skriva authorized_keys")?;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
+        let _ = Command::new("restorecon").arg("-R").arg(&dir).status();
+        let ok = Command::new("systemctl")
+            .args([
+                if enabled { "enable" } else { "disable" },
+                "--now",
+                "sshd.service",
+            ])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        anyhow::ensure!(
+            ok,
+            "kunde inte {} sshd",
+            if enabled { "starta" } else { "stoppa" }
+        );
+        self.note(if enabled {
+            format!(
+                "SSH påslaget ({} nyckel/nycklar), logga in som root",
+                keys.len()
+            )
+        } else {
+            "SSH avstängt".to_string()
+        });
+        Ok(())
+    }
+
     fn publish_view(&mut self) {
         if audio::available() {
             if let Ok(s) = audio::sinks() {
@@ -1494,6 +1656,10 @@ impl Daemon {
             "network": network_mode(),
             "wol_mac": read_env(&network_env(), "WOOF_WOL_MAC"),
             "woof_version": WOOF_VERSION,
+            "ssh": {
+                "enabled": Path::new("/etc/systemd/system/multi-user.target.wants/sshd.service").exists(),
+                "keys": std::fs::read_to_string(ssh_dir().join("authorized_keys")).unwrap_or_default(),
+            },
             "testpaket": std::fs::read_to_string(run_dir().join("testpaket.json"))
                 .ok()
                 .and_then(|t| serde_json::from_str::<Value>(&t).ok()),

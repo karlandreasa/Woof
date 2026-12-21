@@ -1,0 +1,11 @@
+#!/bin/bash
+# Låtsas-podman för integrationstester: "image exists" svarar nej tills "pull" körts
+# (som tar 3 sekunder). Loggar alla anrop.
+echo "podman $*" >> "${FAKE_PODMAN_LOG:-/dev/null}"
+dir="${FAKE_PODMAN_DIR:-/tmp}"
+key() { echo "$1" | tr '/:' '__'; }
+case "$1 $2" in
+  "image exists") [[ -e "$dir/$(key "$3")" ]] ;;
+  "pull --quiet") sleep 3; touch "$dir/$(key "$3")"; echo sha256:abc ;;
+  *) exit 0 ;;
+esac
