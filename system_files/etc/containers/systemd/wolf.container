@@ -13,6 +13,10 @@ ExecStartPre=-/usr/bin/podman rm --force WolfPulseAudio
 Restart=on-failure
 RestartSec=5
 StartLimitBurst=5
+# Nvidia-enheterna läggs till här i stället för med AddDevice=-/dev/nvidia...: Quadlet
+# avgör "-" (finns enheten?) när tjänsten genereras tidigt i uppstarten, innan
+# /dev/nvidia* skapats, och tar då bort dem. woof-prepare skriver filen före Wolf.
+EnvironmentFile=-/run/woof/wolf-devices.env
 
 [Container]
 AutoUpdate=registry
@@ -25,19 +29,15 @@ PodmanArgs=--ipc=host --device-cgroup-rule "c 13:* rmw"
 AddDevice=/dev/dri
 AddDevice=/dev/uinput
 AddDevice=/dev/uhid
-# Nvidia: ett inledande "-" betyder att enheten bara läggs till om den finns,
-# så samma fil fungerar på AMD/Intel.
-AddDevice=-/dev/nvidia-uvm
-AddDevice=-/dev/nvidia-uvm-tools
-AddDevice=-/dev/nvidia-caps/nvidia-cap1
-AddDevice=-/dev/nvidia-caps/nvidia-cap2
-AddDevice=-/dev/nvidiactl
-AddDevice=-/dev/nvidia0
-AddDevice=-/dev/nvidia-modeset
+# Nvidia (/dev/nvidia*): de som finns läggs till av woof-prepare, se [Service] ovan.
+# På AMD/Intel är variabeln tom.
+PodmanArgs=$WOOF_WOLF_DEVICES
 Volume=nvidia-driver-vol:/usr/nvidia
 Volume=/dev/:/dev/:rw
 Volume=/run/udev:/run/udev:rw
-Volume=/var/lib/woof/wolf:/etc/wolf:z
+# Samma sökväg i containern som på värden: Wolfs startskript lägger konfigurationen i
+# $HOST_APPS_STATE_FOLDER/cfg och räknar med att mappen finns på samma ställe på värden.
+Volume=/var/lib/woof/wolf:/var/lib/woof/wolf:z
 Volume=/run/podman/podman.sock:/var/run/docker.sock:ro
 # Woof: API-socketen och bildsocketarna delas med woof-seatd på värden.
 Volume=/run/wolf:/var/run/wolf:rw

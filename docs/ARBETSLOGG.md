@@ -44,6 +44,7 @@ Senast uppdaterad: 2026-12-21
 | Systembygget hoppar över ändringar i `*.md`, `docs/**`, `seatd/tests/**` | Ändringar i dokumentation och tester ska inte ge en ny systemavbildning (och därmed en uppdatering) i onödan. |
 | Diskbygget körs på Ubuntu 24.04, artefakter `woof-qcow2` och `woof-anaconda-iso` | Ubuntu 26.04 nekar osbuilds monteringar (ublue-os/image-template#269). Mallens artefakter hade samma namn och skrev över varandra. qcow2-storleken anges med `customizations.disk` eftersom `customizations.filesystem` inte fungerar med btrfs. |
 | zstd-komprimering slås på vid start (`prepare.sh`: `mount -o remount,compress=zstd:1 /var` om btrfs och inte redan komprimerat) | ISO-installationen sätter inte komprimering själv. Remount påverkar hela filsystemet. Ingen kärnparameter i avbildningen, eftersom den skulle göra att andra filsystem inte går att montera. Ingen komprimering i efterhand (`btrfs defrag` tar bort dedup-delningen). |
+| Nvidia-enheter till Wolf via `/run/woof/wolf-devices.env` (`PodmanArgs=$WOOF_WOLF_DEVICES`), inte `AddDevice=-…` | Quadlet avgör `-` ("finns enheten?") när tjänsten genereras, före Nvidia-drivrutinen, och tar då bort enheterna. `prepare.sh` körs före Wolf och vet vilka som finns; på AMD/Intel blir variabeln tom. |
 | Testpaket för snabba provningar | *Build testpaket* (några minuter) packar woof-seatd + `system_files` (utom `/etc/woof`). Knappen *Hämta testpaket* kör `usr/libexec/woof/testpaket` (inbäddat i woof-seatd, via `systemd-run` så att det överlever omstart av woof-seatd): bara ändrade filer, `/usr` via `bootc usr-overlay`, Quadlet i `/run/containers/systemd`, bara berörda tjänster startas om. Gäller till omstart. Andreas ville slippa vänta på hela systembygget vid varje ändring; en vanlig build per runda gör ändringarna permanenta. |
 
 ## Status
@@ -57,15 +58,12 @@ Senast uppdaterad: 2026-12-21
   med ISO:n:
   - Fungerar: installation, start, Sway, webbgränssnittet, att skärmarna hittas (efter att
     Secure Boot stängts av; med Secure Boot på laddades inte Nvidia-drivrutinen).
-  - Fungerar inte än: inget skrivbord startar. Varje plats får "Lobby setup timed out" från
-    Wolf, för alla appar (se *Öppet fel* nedan). Skärmarna går i viloläge eftersom inget
-    skrivbord finns att visa.
-  - Testpaket ff29a6e (hämtning före skrivbord, SSH, knapprättelse) byggt; inte provat än.
-- **Nästa steg just nu:** slå på SSH i webbgränssnittet, logga in som root och läs
-  `journalctl -b -u wolf -u woof-seatd -u woof-prepare -u woof-network`, `podman ps -a`,
-  skrivbordscontainrarnas `podman logs`, `podman network ls` och `nvidia-smi`. Berätta vad du
-  hittat och föreslå en lösning innan något ändras. Gästagenten (`qm guest exec`) är inlåst av
-  SELinux och kan inte läsa loggar eller starta om tjänster.
+  - Fungerade inte: inget skrivbord startade ("Lobby setup timed out" för alla appar).
+    Orsaken hittad via SSH, se *Rättat i testpaket* nedan.
+  - Testpaket ff29a6e (hämtning före skrivbord, SSH, knapprättelse) inlagt; SSH fungerar.
+- **Nästa steg just nu:** tryck *Hämta testpaket*, kontrollera att Wolf UI startar och
+  att `podman inspect wolf` visar `/dev/nvidia*` bland enheterna. Starta sedan om datorn och
+  kontrollera igen (Nvidia-rättelsen gäller framför allt uppstarten).
 - **Inte testat på hårdvara:** lokala skrivbord, Moonlight, ljud, handkontroller, nätverket
   (macvlan/shim/DHCP), ström, uppdateringar, dedup, testpaketet.
 - Webbgränssnitt: port 8090, standardinloggning `admin` / `JesusRules!` (ändras i GUI).
@@ -93,10 +91,16 @@ Feedback och önskemål från första provkörningen:
 - Gjort (testpaket): **SSH** i webbgränssnittet (Inställningar): publika nycklar för root,
   på/av. För felsökning, t.ex. med Claude Code; gästagenten är inlåst av SELinux och kan
   inte läsa loggar eller starta om tjänster.
-- **Öppet fel:** "Lobby setup timed out" för alla appar (även Wolf UI och bouncing ball),
-  inte bara woof-xfce, och utan nätverkstrafik. Orsaken okänd tills loggarna kan läsas.
-  Misstankar: runner-containern startar inte (t.ex. macvlan-nätverket `woof-lan`/DHCP eller
-  Nvidia-volymen), eller Wolfs bildyta kommer inte igång på Nvidia.
+- Rättat i testpaket (inte provat än): **"Lobby setup timed out"** hade tre orsaker:
+  1. Wolf-containern fick inga `/dev/nvidia*` (CUDA "no device", EGL misslyckas, Wolfs
+     compositor kraschar). Quadlet avgör `AddDevice=-…` när tjänsten genereras tidigt i
+     uppstarten, innan enheterna finns, och tar då bort dem. Nu skriver `prepare.sh`
+     `/run/woof/wolf-devices.env` och `wolf.container` använder `$WOOF_WOLF_DEVICES`.
+  2. Wolfs konfiguration hamnade inne i containern (`$HOST_APPS_STATE_FOLDER/cfg`, men
+     mappen var monterad som `/etc/wolf`) och försvann vid omstart; woof-seatd hittade inte
+     `config.toml`. Nu monteras `/var/lib/woof/wolf` på samma sökväg.
+  3. `woof-network` misslyckades vid varje start: Podman 5 sparar nätverkskortet i
+     `.NetworkInterface`, inte `.Options.parent`, så `woof-lan` skapades om och krockade.
 - **Upplösning:** föreslå skärmens egen upplösning i stället för 1920×1080; utan skärm
   (eller när den kopplas bort) 1920×1080.
 - **Varning om Secure Boot** (förslag): med Secure Boot på laddas inte Nvidia-drivrutinen och
@@ -145,3 +149,4 @@ Se README → "Kända begränsningar".
 | 2026-12-21 | zstd-komprimering vid start när systemdisken är btrfs; nya avbildningar och ISO byggda. |
 | 2026-12-21 | Testpaket: snabb provning av woof-seatd + skript och systemfiler från webbgränssnittet. Första provkörning i Proxmox påbörjad. |
 | 2026-12-21 | Provkörning: Secure Boot-miss rättad, knapprättelse, hämtning före skrivbord, SSH i webbgränssnittet. |
+| 2026-12-21 | Felsökning via SSH: Nvidia-enheter till Wolf, Wolfs konfigurationsmapp, woof-network med Podman 5 (testpaket). |

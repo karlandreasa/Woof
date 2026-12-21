@@ -4,6 +4,7 @@
 set -euo pipefail
 
 ENV_FILE=/run/woof/wolf.env
+DEVICES_FILE=/run/woof/wolf-devices.env
 STATE=/var/lib/woof
 mkdir -p /run/woof /run/wolf "$STATE/wolf"
 chmod 1777 /run/woof
@@ -75,6 +76,20 @@ if [[ -r /sys/module/nvidia/version ]]; then
         log "drivrutinsvolymen klar"
     fi
     echo "NVIDIA_DRIVER_VOLUME_NAME=nvidia-driver-vol" >> "$ENV_FILE"
+fi
+
+# --- Enheter till Wolf-containern ---------------------------------------------
+# Läses av wolf.service (EnvironmentFile, $WOOF_WOLF_DEVICES i podman run). Görs här och
+# inte med AddDevice=-/dev/nvidia... i Quadlet-filen, eftersom Quadlet avgör det när
+# tjänsten genereras, innan Nvidia-enheterna finns, och då tar bort dem.
+devices=()
+for d in /dev/nvidiactl /dev/nvidia[0-9]* /dev/nvidia-modeset /dev/nvidia-uvm \
+    /dev/nvidia-uvm-tools /dev/nvidia-caps/nvidia-cap*; do
+    [[ -c "$d" ]] && devices+=("--device" "$d")
+done
+echo "WOOF_WOLF_DEVICES=\"${devices[*]}\"" > "$DEVICES_FILE"
+if [[ ${#devices[@]} -gt 0 ]]; then
+    log "enheter till Wolf: ${devices[*]}"
 fi
 
 # Tangentbordslayout för skrivbord som körs direkt på Wolfs compositor (t.ex. XFCE).

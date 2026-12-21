@@ -46,7 +46,11 @@ fi
 ethtool -s "$dev" wol g >/dev/null 2>&1 || true
 
 # Podman-nätverket: skapa om det om nätverkskortet är ett annat än förra gången.
-current_parent="$(podman network inspect woof-lan --format '{{index .Options "parent"}}' 2>/dev/null || true)"
+# Podman 5 sparar nätverkskortet i .NetworkInterface; äldre versioner i .Options.parent.
+current_parent="$(podman network inspect woof-lan --format '{{.NetworkInterface}}' 2>/dev/null || true)"
+if [[ -z "$current_parent" ]] && podman network exists woof-lan 2>/dev/null; then
+    current_parent="$(podman network inspect woof-lan --format '{{index .Options "parent"}}' 2>/dev/null || true)"
+fi
 if [[ "$current_parent" != "$dev" ]]; then
     if [[ -n "$current_parent" ]]; then
         log "nätverkskortet har bytts ($current_parent -> $dev), skapar om woof-lan"
