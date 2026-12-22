@@ -279,20 +279,65 @@ Senast uppdaterad: 2026-12-22
 - **Tidszon** i inställningarna (standard Europe/Stockholm), gäller datorn och nya skrivbord.
 - Byte av woof-seatd startar om visningen på skärmarna (några sekunder); skrivborden lever vidare.
 
-**Beställt härnäst:** hybriddatorer
-(Intel + Nvidia, AMD + Nvidia, valfri kombination) och datorer med bara Intel. Krav: bilden ska
-gå direkt mellan grafikkorten när det behövs, utan extra kopior i RAM.
+## Att göra (enda listan)
 
-## Nästa runda (beställt, inte påbörjat)
+Samlad 2026-12-22. Ordningen är ungefärlig prioritet. Bocka av här och flytta till Status när
+något är klart.
 
-Feedback och önskemål från första provkörningen:
-- **Värdnamn `woof`** i stället för Fedoras standard.
-- **AirPlay 2-mottagare per plats:** shairport-syncs officiella avbildning (AirPlay 2 + NQPTP
-  + Avahi inbyggt) som container bredvid platsen, i platsens nätverk (egen IP krävs för
-  NQPTP) och med platsens ljud. Namnet följer platsens namn, kan slås på/av per plats i
-  webbgränssnittet, syns som eget program med eget reglage i skrivbordets ljudmixer. På
-  wifi (NAT) kan bara en plats vara mottagare.
+**Beställt**
+1. **Ny plats utan att starta om Wolf.** Idag startas Wolf om när en plats läggs till (för att
+   platsens fasta klient i `config.toml` ska läsas in), och då stängs alla skrivbord. Ska
+   fungera utan att andra platser påverkas.
+2. **AirPlay-högtalare som ljudutgång bort i hela projektet:** Fedoras
+   `pipewire.conf.d/50-raop.conf` (gjorde Sonos m.fl. till standardutgång när skärmen
+   släcktes) ska bort i systemavbildningen, inte bara på VM:en. Woofs egna AirPlay-mottagare
+   per plats påverkas inte.
+3. **Hybriddatorer** (Intel + Nvidia, AMD + Nvidia, valfri kombination) och datorer med bara
+   Intel. Bilden ska gå direkt mellan grafikkorten när det behövs, utan extra kopior i RAM.
+   Hör ihop med: lokal bild på AMD/Intel (DMABuf-vägen har bara en ruta och flimrar; CUDA
+   finns bara på Nvidia) och reservväg när skärm och rendering sitter på olika kort.
+4. **Grafikkort per plats**, oberoende av fysisk skärm. Lägen: Automatiskt / visst kort /
+   Ingen styrning. Sätter lobbyns `wayland_render_node`/`runner_render_node` och
+   PRIME-variabler (`__NV_PRIME_RENDER_OFFLOAD`, `__GLX_VENDOR_LIBRARY_NAME`,
+   `__VK_LAYER_NV_optimus`, `DRI_PRIME`/`MESA_VK_DEVICE_SELECT`) i runnern.
+5. **Val av kodningskort för Moonlight** (`WOLF_ENCODER_NODE`), t.ex. Intel QuickSync.
+6. **Visa VRAM/RAM-användning** och varna när det börjar bli fullt.
+7. Ev. välja Sways huvudkort (`WLR_DRM_DEVICES`) automatiskt efter var skärmarna sitter.
 
+**Kända fel**
+8. Startas ett skrivbord om medan en Moonlight-klient är ansluten bryts klientens ström; den
+   får ansluta igen.
+9. **Moonlight-upplösning:** Wolf ändrar inte storlek på en lobby som körs. Plan: plats med
+   skärm behåller skärmens läge (bilden skalas), plats utan skärm följer första klienten.
+10. Bredder som inte går jämnt ut (GStreamer 1.26 i Wolf och 1.28 på värden: `GstVideoMeta`
+    kan inte läsas).
+11. `/dev/fuse` saknas i skrivborden, så filväljaren i Flatpak-program når inte alla filer.
+12. Platstabellen i webbgränssnittet är bredare än sin ruta.
+13. AirPlay-mottagare på wifi (NAT) stöds inte.
+
+**Att prova**
+14. Omstart av hela datorn med allt inbyggt i systemavbildningen (fast IP-pod, Nvidia, ljud,
+    `woof-wolf`).
+15. Steam-spel från start till slut; att dedup verkligen startar vid tomgång; riktig mikrofon;
+    riktig skärmkabel in/ur; Moonlight med riktig klient för användare utan plats; reserven
+    när routern inte svarar på DHCP; skärmsläckaren och spel som själva döljer pekaren.
+
+**Förslag (inte godkända)**
+16. Varning i webbgränssnittet om Secure Boot är på (Nvidia-drivrutinen laddas då inte och
+    Sway kör på firmware-bildbufferten, "Unknown"-skärm).
+
+**Idéer (inte beställda)**
+17. Grafikläge för MUX (envycontrol/supergfxctl), "gäller efter omstart".
+18. Utökat skrivbord över flera skärmar för en plats (kräver ändringar i Wolf: flera
+    utgångar i gst-wayland-display, en ström per utgång) – "fas 2".
+19. Ta en skärm med kortkommando (t.ex. Super+Ctrl+siffra).
+20. Webbkamera per plats, vibration i handkontroller.
+21. Frysa oanvända platser (`podman pause`).
+
+### Gjort från tidigare listor
+
+- Värdnamn `woof`, AirPlay 2 per plats, upplösning/Hz från skärmen, skärmbevakning och
+  borttagen supportadress: klart 2026-12-22 (se Status).
 - Gjort (testpaket): **skrivbordsavbildningen hämtas innan skrivbordet skapas** (woof-seatd
   kör `podman pull` i bakgrunden, platsen visar "hämtar skrivbordet…"). Wolf väntar bara ~20 s
   vid `lobbies/create`.
@@ -309,32 +354,7 @@ Feedback och önskemål från första provkörningen:
      `config.toml`. Nu monteras `/var/lib/woof/wolf` på samma sökväg.
   3. `woof-network` misslyckades vid varje start: Podman 5 sparar nätverkskortet i
      `.NetworkInterface`, inte `.Options.parent`, så `woof-lan` skapades om och krockade.
-- **Upplösning:** föreslå skärmens egen upplösning i stället för 1920×1080; utan skärm
-  (eller när den kopplas bort) 1920×1080.
-- **Varning om Secure Boot** (förslag): med Secure Boot på laddas inte Nvidia-drivrutinen och
-  Sway kör på firmware-bildbufferten ("Unknown"-skärm). Hände vid första provkörningen.
 - Rättat direkt: *Starta om skrivbordet* var gråad just när platsen stoppats efter fel.
-
-Sedan tidigare:
-
-1. **Skärmbevakning:** reagera på skärmar som kopplas in/ur (även MUX-byte) – flytta,
-   starta eller pausa lokal visning automatiskt.
-2. **Grafikkort per plats**, oberoende av fysisk skärm. Lägen: Automatiskt / visst kort /
-   Ingen styrning. Sätter lobbyns `wayland_render_node`/`runner_render_node` och
-   PRIME-variabler (`__NV_PRIME_RENDER_OFFLOAD`, `__GLX_VENDOR_LIBRARY_NAME`,
-   `__VK_LAYER_NV_optimus`, `DRI_PRIME`/`MESA_VK_DEVICE_SELECT`) i runnern.
-3. **Val av kodningskort för Moonlight** (`WOLF_ENCODER_NODE`), t.ex. Intel QuickSync.
-4. **Visa VRAM/RAM-användning** och varna när det börjar bli fullt.
-5. Ev. välja Sways huvudkort (`WLR_DRM_DEVICES`) automatiskt efter var skärmarna sitter.
-
-## Idéer för senare (inte beställda)
-
-- Grafikläge för MUX (envycontrol/supergfxctl), "gäller efter omstart".
-- Utökat skrivbord över flera skärmar för en plats (kräver ändringar i Wolf: flera
-  utgångar i gst-wayland-display, en ström per utgång) – "fas 2".
-- Ta en skärm med kortkommando (t.ex. Super+Ctrl+siffra).
-- Webbkamera per plats, vibration i handkontroller.
-- Frysa oanvända platser (`podman pause`).
 
 ## Kända begränsningar
 
@@ -358,3 +378,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Prov direkt på VM:en: glycin-rättelsen, bilden kvar på grafikkortet hela vägen (DMABuf, sedan CUDA), minimal sessionscompositor, 120 Hz, synlig pekare, val av upplösning/Hz i webbgränssnittet, platserna direkt i Moonlight, två Wolf-krascher, egen ljudserver och AirPlay per plats, DHCP-felet hittat. |
 | 2026-12-22 | Steam i skrivbordet med Big Picture ovanpå, KDE som val, företräde för den som spelar, dedup bara vid tomgång. |
 | 2026-12-22 | Användare per plats och Moonlight-klient, tidszon. Allt från dagens prov på VM:en inlagt i repot, byggen startade. |
+| 2026-12-22 | Att-göra samlat i en lista; nytt: ny plats utan omstart av Wolf, raop bort i hela projektet. |
