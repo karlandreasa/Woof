@@ -1,0 +1,82 @@
+diff --git a/wayland-display-core/src/comp/mod.rs b/wayland-display-core/src/comp/mod.rs
+index d5b7b14..9809095 100644
+--- a/wayland-display-core/src/comp/mod.rs
++++ b/wayland-display-core/src/comp/mod.rs
+@@ -15,7 +15,7 @@ use smithay::{
+         drm::{DrmDeviceFd, DrmNode},
+         libinput::LibinputInputBackend,
+         renderer::{
+-            Bind,
++            Bind, Renderer,
+             damage::{Error as DTRError, OutputDamageTracker},
+             element::memory::{MemoryBuffer, MemoryRenderBuffer},
+         },
+@@ -45,7 +45,9 @@ use smithay::{
+             backend::{ClientData, ClientId, DisconnectReason, GlobalId},
+         },
+     },
+-    utils::{Clock, DeviceFd, Logical, Monotonic, Physical, Point, Rectangle, Size, Transform},
++    utils::{Clock, DeviceFd, Logical, Monotonic, Physical, Point, Rectangle, Size, Transform,
++        SERIAL_COUNTER,
++    },
+     wayland::{
+         compositor::{CompositorClientState, CompositorState, with_states},
+         dmabuf::{DmabufGlobal, DmabufState},
+@@ -305,6 +307,48 @@ impl State {
+             single_pixel_buffer_state,
+         }
+     }
++
++    /// Release the seat's input devices before the compositor state is dropped.
++    ///
++    /// A popup grab still active when the session ends holds the seat's own handles in a
++    /// cycle, which keeps the keyboard's sealed `memfd:smithay-keymap` open for the life of
++    /// the process. From gst-wayland-display 58e1cc4.
++    pub(crate) fn release_seat(&mut self) {
++        let serial = SERIAL_COUNTER.next_serial();
++        let time = Duration::from(self.clock.now()).as_millis() as u32;
++        if let Some(pointer) = self.seat.get_pointer() {
++            if pointer.is_grabbed() {
++                pointer.unset_grab(self, serial, time);
++            }
++            self.seat.remove_pointer();
++        }
++        if let Some(touch) = self.seat.get_touch() {
++            if touch.is_grabbed() {
++                touch.unset_grab(self);
++            }
++            self.seat.remove_touch();
++        }
++        if let Some(keyboard) = self.seat.get_keyboard() {
++            if keyboard.is_grabbed() {
++                keyboard.unset_grab(self);
++            }
++            keyboard.set_focus(self, None, serial);
++            self.seat.remove_keyboard();
++        }
++    }
++
++    /// Free the output buffer while the renderer can still clean up after it.
++    ///
++    /// `GlesRenderer` creates an EGLImage for every dmabuf it renders to and destroys it in
++    /// its periodic cleanup once the dmabuf is gone, but not in its `Drop`. EGLImages belong
++    /// to the EGLDisplay, which all compositors in the process share, so without this one
++    /// full frame of GPU memory stays allocated per session while any other session runs.
++    pub(crate) fn release_output_buffer(&mut self) {
++        self.output_buffer = None;
++        if let Err(err) = self.renderer.cleanup_texture_cache() {
++            tracing::warn!(?err, "Failed to clean up the renderer.");
++        }
++    }
+ }
+ 
+ /// Apply a newly-negotiated `GstVideoInfo` to the compositor state: create or update
+@@ -789,4 +833,8 @@ pub(crate) fn init(
+     }) {
+         tracing::error!(?err, "Event loop broke.");
+     }
++
++    // Both before `state` drops, see the functions.
++    state.release_seat();
++    state.release_output_buffer();
+ }

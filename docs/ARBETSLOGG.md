@@ -6,7 +6,7 @@ någon annan. Den uppdateras efter varje arbetsrunda.
 **Fortsätta i en ny chatt:** "Läs `docs/ARBETSLOGG.md` och `README.md` i
 karlandreasa/Woof och fortsätt där vi slutade."
 
-Senast uppdaterad: 2026-12-22
+Senast uppdaterad: 2026-12-23
 
 ---
 
@@ -403,10 +403,16 @@ Woofs egna mottagare göms i listan, annars kan en plats spela till sig själv.
 - woof-seatd ger upp en plats efter fem omstarter och räknaren nollställs inte när Wolf startas om
   för hand. Vid prov: starta om woof-seatd.
 
-27. **Wolf behåller ca 4 MB grafikminne per anslutning** (hittat 2026-12-22, inte rättat). Mätt med
-    simulerad klient som loggar in och kopplar från: 349 → 373 MB på sex varv; 702 → 959 MB totalt
-    på 40 varv. Vanligt minne växer knappt. Släpps när Wolf startas om. Nästa: mät bildytan,
-    kodningen och bytet till skrivbordet var för sig.
+27. **Wolf behöll en bildruta grafikminne per anslutning** (hittat 2026-12-22, **rättat 2026-12-23**,
+    `apps/wolf/bildminne.patch`). 4 MB i 720p, 32 MB i 4K, tills Wolf startades om. Mätt med bara
+    bildytan igång, utan kodare eller program, så felet låg där: Smithays renderare gör en EGL-bild
+    av varje bildruta den ritar till men raderar den inte när renderaren stängs. EGL-bilder hör till
+    grafikkortets gemensamma anslutning och blir därför kvar så länge något annat skrivbord körs.
+    Bildytan släpper nu bilden först och låter renderaren städa. Patchen stänger också
+    tangentbordsfilen som blev kvar per anslutning (uppströms rättning, 58e1cc4).
+    **Provat:** 40 varv in i och ut ur ett skrivbord: 140 MB före och efter (förut +257 MB), 4K likaså,
+    fyra omstarter av ett skrivbord likaså, öppna filer oförändrade, inga fel i Wolf.
+    Bildrutan läcker även i senaste gst-wayland-display och Smithay; inte rapporterat dit.
 
 ### Steg 2: VRR (Wolfs bildyta, patch i `woof-wolf`)
 Viktigast av Andreas önskemål och billigast att bygga: bildytan patchas på samma sätt som
@@ -584,3 +590,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Inloggningsskärmen provad med simulerad klient: fungerar. Fel i Wolf vid frånkoppling från ett skrivbord hittat och avgränsat (26). |
 | 2026-12-22 | Wolf byggs från källkod; felet vid frånkoppling rättat (26), 48 av 48 varv utan fel. |
 | 2026-12-22 | Användare i webbgränssnittet och inloggning i Moonlight (24, 25). Provat med simulerad klient på VM:en. |
+| 2026-12-23 | Wolfs grafikminne växte med en bildruta per anslutning (27): rättat i bildytan, 40 av 40 varv oförändrat minne. |
