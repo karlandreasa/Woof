@@ -320,6 +320,14 @@ har stödet. 8 provas här eftersom båda ändringarna påverkar när skrivbord 
    direkt och allt annat fungerar. Ingen automatisk återanslutning; kontrollera att en ny
    anslutning efter omstart går in direkt (se Att prova).
 
+23. **Riktiga tidsstämplar i Moonlight-strömmen, valbart** (beställt 2026-12-22, om Wolf ändå
+    byggs från källkod för 1 eller 9): Wolfs video-RTP har alltid tidsstämpel 0
+    (`gst-plugin/video.hpp`, `create_rtp_header`). Ny inställning i `rtpmoonlightpay_video`
+    (t.ex. `real-timestamps`) som sätter bildens PTS i 90 kHz. Kryssruta i webbgränssnittet, av
+    som standard; woof-seatd skriver den i paketerarens rad i Wolfs `config.toml`. Gäller efter
+    omstart av Wolf (varna i webbgränssnittet, skrivborden startas om). Nyttan beror på om
+    klienten använder tidsstämplarna; mät jämnheten i Moonlight före och efter.
+
 ### Steg 3: enheter in i skrivborden
 Samma mekanism (enheter och säkerhetsprofil för skrivbordscontainrarna). Vibration via
 Moonlight provas samtidigt, så att riktiga lokala kontroller och Moonlights virtuella fungerar
@@ -446,3 +454,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Beställt: vibration via Moonlight (7b) och lokala handkontroller direkt in i skrivbordet (7c). |
 | 2026-12-22 | Att-göra-listan ordnad i steg (grundprov, snabba vinster, Wolf, enheter, grafikkort). Paus: Andreas har inte tillgång till datorn. |
 | 2026-12-22 | VRR utredd (Wolfs bildyta renderar i fast takt; ändring i woof-wolf behövs), lagd som idé 22. |
+| 2026-12-22 | Beställt i steg 2: valbara riktiga tidsstämplar i Moonlight-strömmen (23). |
