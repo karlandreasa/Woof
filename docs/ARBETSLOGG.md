@@ -303,6 +303,10 @@ något är klart.
 5. **Val av kodningskort för Moonlight** (`WOLF_ENCODER_NODE`), t.ex. Intel QuickSync.
 6. **Visa VRAM/RAM-användning** och varna när det börjar bli fullt.
 7. Ev. välja Sways huvudkort (`WLR_DRM_DEVICES`) automatiskt efter var skärmarna sitter.
+7b. **Vibration i handkontroller via Moonlight:** kontroller som ansluts via Moonlight ska
+    vibrera som vanligt (Wolf skickar vibrationen tillbaka till klienten). Kontrollera att det
+    fungerar även när Moonlight-klienten är ansluten till en plats skrivbord (lobby), och rätta
+    om inte. Lokala kontroller: diskuteras (se samtalet 2026-12-22).
 
 **Kända fel**
 8. Startas ett skrivbord om medan en Moonlight-klient är ansluten bryts klientens ström; den
@@ -345,7 +349,7 @@ något är klart.
 18. Utökat skrivbord över flera skärmar för en plats (kräver ändringar i Wolf: flera
     utgångar i gst-wayland-display, en ström per utgång) – "fas 2".
 19. Ta en skärm med kortkommando (t.ex. Super+Ctrl+siffra).
-20. Webbkamera per plats, vibration i handkontroller.
+20. Webbkamera per plats.
 21. Frysa oanvända platser (`podman pause`).
 
 ### Gjort från tidigare listor
