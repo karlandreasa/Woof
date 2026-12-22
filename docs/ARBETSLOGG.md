@@ -355,6 +355,27 @@ Woofs egna mottagare göms i listan, annars kan en plats spela till sig själv.
       skrivbordet efteråt (samma väg som idag från väntebilden). Kontrollera särskilt att en
       återupptagen Moonlight-session inte går förbi inloggningen.
 
+**Prov 2026-12-22 (VM:en, simulerad klient, koden ligger inte i repot):** hela kedjan fungerar i
+dagens Wolf: Moonlight-val → inloggningsskärm (GTK 4 i Python, i `woof-xfce`) → kod → val → nytt
+skrivbord. Framme efter ca 1 s. Ny anslutning möts av inloggningen medan skrivbordet lever vidare.
+- Wolf ger appens container namnet `<runner>_<session-id>`. Servern får reda på vem som frågar
+  genom socketens process-id → cgroup → containernamn, så klienten kan inte uppge fel session.
+- Wolfs bildyta bryr sig inte om helskärm: fönstret får sin storlek från `GAMESCOPE_WIDTH/HEIGHT`.
+- Inte provat: riktig Moonlight, handkontroll, pekskärm, KDE och Big Picture via inloggningen,
+  lösenord med skärmtangentbord.
+
+26. **Fel i Wolf: frånkoppling från ett skrivbord skadar Wolf** (hittat 2026-12-22, inte rättat).
+    Gäller även dagens "Skrivbord", inte bara inloggningen. När klienten pausar (kopplar från)
+    skickar `PauseStreamEvent` EOS till strömmen (`streaming/streaming.cpp`), och samtidigt lämnar
+    sessionen lobbyn (`sessions/lobbies.cpp`, `on_moonlight_session_over` → `leave_lobby` →
+    `SwitchStreamProducerEvents`), som sätter `listen-to` på samma ström medan den rivs. Loggen
+    fylls av `gst_inter_pipe_ilistener_push_buffer: assertion …`, nästa stopp gav en krasch i
+    bildtråden, och sessionen fick sedan ingen bild. `sessions/stop` direkt gav inget fel; paus
+    från inloggningsskärmen (utan lobby) inte heller. Riktiga frånkopplingar 14:55 samma dag gick
+    bra, så det är troligen en kapplöpning. Åtgärd tills vidare: starta om Wolf.
+    *Förslag:* byt inte källa när sessionen är slut (paus/stopp), bara när klienten lämnar lobbyn
+    men fortsätter strömma. Kräver Wolf byggd från källkod (steg 3).
+
 ### Steg 2: VRR (Wolfs bildyta, patch i `woof-wolf`)
 Viktigast av Andreas önskemål och billigast att bygga: bildytan patchas på samma sätt som
 CUDA-rättningen, utan att hela Wolf byggs om. Kan provas direkt på VM:en (RTX 3060, 120 Hz-skärm).
@@ -528,3 +549,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Listan omordnad: VRR beställd som eget steg 2 (patch i bildytan), Wolf från källkod steg 3 med tidsstämplar sist (låg prioritet). |
 | 2026-12-22 | Punkt 2 ändrad: AirPlay-högtalare ska vara valbara i webbgränssnittet men aldrig förvalda (inte infört i koden än). |
 | 2026-12-22 | Steg 0 gjort (omstart med 84d4f00). Steg 1 infört (12, 2, 13), ljud och riktigt wifi återstår att prova. Beställt: användare och inloggningsskärm i Moonlight (steg 1b, 24 och 25). |
+| 2026-12-22 | Inloggningsskärmen provad med simulerad klient: fungerar. Fel i Wolf vid frånkoppling från ett skrivbord hittat och avgränsat (26). |
