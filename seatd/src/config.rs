@@ -239,7 +239,7 @@ pub struct SeatConfig {
     /// PIN (siffror) som Moonlight-klienter måste ange för att hoppa in i platsen. Tom = ingen.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pin: String,
-    /// AirPlay 2-mottagare med platsens namn. Kräver kabelnätverk och appen "Skrivbord".
+    /// AirPlay 2-mottagare med platsens namn. Kräver appen "Skrivbord". På wifi en plats i taget.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub airplay: bool,
     /// Öppna Steam Big Picture ovanpå skrivbordet när det startar.

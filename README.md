@@ -29,7 +29,8 @@ USB-SSD och startar på vilken dator som helst, eller i en Proxmox-VM med eget g
 - **Användare**: välj vems hemkatalog som används per plats och per Moonlight-klient. Samma
   användare på en plats och i Moonlight ger samma skrivbord.
 - **XFCE eller KDE Plasma** per plats, med Steam inbyggt i båda. Byt när du vill, filer och spel följer med.
-- **AirPlay-mottagare** per plats (på kabel) och valbar mikrofon.
+- **AirPlay-mottagare** per plats (på wifi en plats i taget) och valbar mikrofon.
+- **AirPlay-högtalare** (t.ex. Sonos) kan väljas som platsens ljudutgång, men väljs aldrig automatiskt.
 - **Den som spelar går före** i processor och disk (Nvidia).
 - **Svenska som standard** (tangentbord och språk), gäller alla skrivbord.
 - **Moonlight**: parning med PIN i webbgränssnittet; "Skrivbord" öppnar användarens skrivbord

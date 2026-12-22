@@ -82,6 +82,7 @@ context.modules = [
             media.class = "Stream/Output/Audio"
             node.autoconnect = true
             node.dont-reconnect = true
+            node.dont-fallback = true
             target.object = "{sink}"
         }}
     }} }}
@@ -129,6 +130,8 @@ mod tests {
         assert!(c.contains("unix:/proc/42/root/run/user/wolf/pulse-socket"));
         assert!(c.contains("target.object = \"virtual_sink_abc-1.monitor\""));
         assert!(c.contains("target.object = \"alsa_output.hdmi\""));
+        // Försvinner utgången ska det bli tyst, inte spelas på standardutgången.
+        assert!(c.contains("node.dont-fallback = true"));
         assert!(!c.contains("{{"));
     }
 }

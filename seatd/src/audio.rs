@@ -106,10 +106,7 @@ pub fn pick_sink(
     fallback: Option<&str>,
 ) -> Option<String> {
     if !configured.is_empty() {
-        return sinks
-            .iter()
-            .find(|s| s.name == configured)
-            .map(|s| s.name.clone());
+        return find_sink(sinks, configured);
     }
     let words: Vec<String> = monitor_desc
         .split_whitespace()
@@ -125,17 +122,65 @@ pub fn pick_sink(
     fallback.map(str::to_string)
 }
 
-/// Högtalare i nätverket (AirPlay). Väljs aldrig automatiskt: de blir standardutgång när
-/// skärmens HDMI/DP-ljud försvinner, och då skulle platsen höras i ett annat rum.
+/// Högtalare i nätverket (AirPlay). Kan väljas för en plats men väljs aldrig automatiskt:
+/// platsen skulle då kunna höras i ett annat rum.
 fn is_network(name: &str) -> bool {
     name.starts_with("raop_")
+}
+
+/// Värdens tysta utgång (60-woof-tyst.conf). Standardutgång när inget ljudkort finns, så att
+/// ingen AirPlay-högtalare blir det.
+const SILENT: &str = "woof_tyst";
+
+/// AirPlay-högtalarens namn utan IP-adress och port, som kan ändras:
+/// "raop_sink.Kök.local.192.168.1.5.7000" -> "raop_sink.Kök.local".
+fn stable_name(name: &str) -> &str {
+    match name.find(".local.") {
+        Some(i) if is_network(name) => &name[..i + ".local".len()],
+        _ => name,
+    }
+}
+
+/// Utgången med det sparade namnet, om den finns just nu.
+pub fn find_sink(sinks: &[Sink], configured: &str) -> Option<String> {
+    sinks
+        .iter()
+        .find(|s| s.name == configured || stable_name(&s.name) == stable_name(configured))
+        .map(|s| s.name.clone())
+}
+
+/// Utgångarna som visas i webbgränssnittet. AirPlay-högtalare märks och står sist.
+/// `own`: platser med egen AirPlay-mottagare. De göms, annars kan en plats spela till sig själv.
+pub fn selectable(sinks: &[Sink], own: &[&str]) -> Vec<Sink> {
+    let (network, local): (Vec<&Sink>, Vec<&Sink>) = sinks
+        .iter()
+        .filter(|s| s.name != SILENT)
+        .partition(|s| is_network(&s.name));
+    let mut list: Vec<Sink> = local.into_iter().cloned().collect();
+    for s in network {
+        if own.contains(&s.description.as_str()) {
+            continue;
+        }
+        let name = stable_name(&s.name);
+        let label = match s.description.as_str() {
+            "" | "(null)" => name
+                .trim_start_matches("raop_sink.")
+                .trim_end_matches(".local"),
+            d => d,
+        };
+        list.push(Sink {
+            name: name.to_string(),
+            description: format!("AirPlay: {label}"),
+        });
+    }
+    list
 }
 
 pub fn default_sink() -> Option<String> {
     pactl(&["get-default-sink"])
         .ok()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && !is_network(s))
+        .filter(|s| !s.is_empty() && s != SILENT && !is_network(s))
 }
 
 #[cfg(test)]
@@ -167,5 +212,54 @@ mod tests {
             Some("a".into())
         );
         assert_eq!(pick_sink(&sinks, "finns-inte", "", Some("a")), None);
+    }
+
+    fn sink(name: &str, description: &str) -> Sink {
+        Sink {
+            name: name.into(),
+            description: description.into(),
+        }
+    }
+
+    #[test]
+    fn airplay_valjs_aldrig_av_sig_sjalv() {
+        let sinks = vec![
+            sink(SILENT, "Tyst"),
+            sink("raop_sink.Kok.local.192.168.1.5.7000", "DELL U2720Q"),
+        ];
+        // Inte ens när den är enda utgången och heter som skärmen.
+        assert_eq!(pick_sink(&sinks, "", "Dell Inc. DELL U2720Q", None), None);
+        // Vald: hittas även när högtalaren fått en ny adress.
+        for saved in [
+            "raop_sink.Kok.local",
+            "raop_sink.Kok.local.192.168.1.99.7000",
+        ] {
+            assert_eq!(
+                pick_sink(&sinks, saved, "", None),
+                Some("raop_sink.Kok.local.192.168.1.5.7000".into())
+            );
+        }
+        assert_eq!(pick_sink(&sinks, "raop_sink.Ko.local", "", None), None);
+    }
+
+    #[test]
+    fn valbara_utgangar() {
+        let sinks = vec![
+            sink("raop_sink.Kok.local.192.168.1.5.7000", "Kök"),
+            sink("raop_sink.Sonos-1.local.192.168.1.6.7000", "(null)"),
+            sink("raop_sink.abc.local.192.168.1.7.7000", "plats1"),
+            sink(SILENT, "Tyst"),
+            sink("alsa_output.hdmi", "HDMI"),
+        ];
+        let got: Vec<(String, String)> = selectable(&sinks, &["plats1"])
+            .into_iter()
+            .map(|s| (s.name, s.description))
+            .collect();
+        let want = [
+            ("alsa_output.hdmi", "HDMI"),
+            ("raop_sink.Kok.local", "AirPlay: Kök"),
+            ("raop_sink.Sonos-1.local", "AirPlay: Sonos-1"),
+        ];
+        assert_eq!(got, want.map(|(n, d)| (n.to_string(), d.to_string())));
     }
 }

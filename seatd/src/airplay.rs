@@ -71,6 +71,15 @@ fn podman(args: &[&str]) -> Result<String> {
 /// platsen är i takt med andra AirPlay-högtalare. Moonlight-klienter hör ljudet senare.
 const OUTPUT_DELAY_MS: u32 = 80;
 
+const SHARED_AVAHI: [&str; 6] = [
+    "-e",
+    "ENABLE_AVAHI=0",
+    "-v",
+    "/run/dbus:/run/dbus",
+    "-v",
+    "/run/avahi-daemon:/run/avahi-daemon",
+];
+
 fn config(seat: &str) -> String {
     let offset = f64::from(OUTPUT_DELAY_MS) / -1000.0;
     // Fast id, så att telefoner känner igen platsen.
@@ -84,14 +93,23 @@ fn config(seat: &str) -> String {
 
 /// Startar mottagaren i skrivbordets nätverk. Nätverket anges med process-id och inte med
 /// containernamn: annars blir mottagaren beroende av skrivbordet, som då inte går att ta bort.
-pub fn start(run_dir: &Path, seat: &str, lobby: &str) -> Result<Receiver> {
+/// `shared`: skrivborden saknar egna adresser (wifi). Mottagaren använder då datorns adress,
+/// och bara en kan köras åt gången (AirPlay 2 har fasta portar).
+pub fn start(run_dir: &Path, seat: &str, lobby: &str, shared: bool) -> Result<Receiver> {
     let desktop = format!("WoofSeat-{seat}_{lobby}");
     let pid = podman(&["inspect", "--format", "{{.State.Pid}}", &desktop])?;
     anyhow::ensure!(pid != "0" && !pid.is_empty(), "skrivbordet körs inte");
     let d = dir(run_dir, seat);
     std::fs::write(d.join("shairport.conf"), config(seat))?;
     let name = container(seat);
-    podman(&[
+    let network = if shared {
+        "host".to_string()
+    } else {
+        format!("ns:/proc/{pid}/ns/net")
+    };
+    let mount = format!("{}:{IN_CONTAINER}", d.display());
+    let conf = format!("{IN_CONTAINER}/shairport.conf");
+    let mut args = vec![
         "run",
         "-d",
         "--rm",
@@ -101,13 +119,16 @@ pub fn start(run_dir: &Path, seat: &str, lobby: &str) -> Result<Receiver> {
         "--security-opt",
         "label=disable",
         "--network",
-        &format!("ns:/proc/{pid}/ns/net"),
+        &network,
         "-v",
-        &format!("{}:{IN_CONTAINER}", d.display()),
-        IMAGE,
-        "-c",
-        &format!("{IN_CONTAINER}/shairport.conf"),
-    ])?;
+        &mount,
+    ];
+    if shared {
+        // Datorn har redan en Avahi på samma adress: mottagaren annonseras genom den.
+        args.extend(SHARED_AVAHI);
+    }
+    args.extend([IMAGE, "-c", &conf]);
+    podman(&args)?;
     let pid = podman(&["inspect", "--format", "{{.State.Pid}}", &name])?;
     Ok(Receiver {
         lobby: lobby.to_string(),

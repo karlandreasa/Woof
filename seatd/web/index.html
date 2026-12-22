@@ -17,6 +17,7 @@
   h2 { margin:0 0 4px; font-size:17px; } h3 { margin:14px 0 6px; font-size:15px; }
   .hint { color:var(--dim); margin:0 0 12px; font-size:13px; }
   table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:6px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .scroll { overflow-x:auto; scrollbar-color:var(--dim) var(--card); }
   th { color:var(--dim); font-weight:500; font-size:13px; }
   input, select, button { font:inherit; color:var(--text); background:#262a31; border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
   input[type=number] { width:78px; } input.name { width:110px; } input.pin { width:80px; }
@@ -48,10 +49,12 @@
   <p class="hint">Varje plats är ett eget skrivbord som alltid körs. Det kan visas på sin skärm (lokalt), via Moonlight eller båda samtidigt.
   Användaren avgör vems filer, Steam och inställningar som används. Moonlight öppnar skrivbordet för klientens användare (se Moonlight nedan), men inte om det har PIN.
   Platser utan skärm körs bara via Moonlight. Ändrad användare, upplösning, app eller PIN startar om skrivbordet.</p>
+  <div class="scroll">
   <table>
-    <thead><tr><th>Namn</th><th title="Vems hemmapp som används: filer, Steam och inställningar. Tomt = samma som platsens namn.">Användare</th><th>Skärm</th><th>Upplösning</th><th>App</th><th>Ljud</th><th title="Platsen kan bara spela in från mikrofonen du väljer här. Kräver appen Skrivbord.">Mikrofon</th><th title="Lås för skrivbordet. Skrivbord med PIN öppnas inte via Moonlight.">Skrivbordets PIN</th><th title="Ta emot ljud från iPhone, iPad och Mac. Kräver kabelnätverk och appen Skrivbord.">AirPlay</th><th title="Öppna Steam Big Picture ovanpå skrivbordet när det startar.">Big Picture</th><th>Admin</th><th>Lokalt vid start</th><th>Enhetsregler</th></tr></thead>
+    <thead><tr><th>Namn</th><th title="Vems hemmapp som används: filer, Steam och inställningar. Tomt = samma som platsens namn.">Användare</th><th>Skärm</th><th>Upplösning</th><th>App</th><th>Ljud</th><th title="Platsen kan bara spela in från mikrofonen du väljer här. Kräver appen Skrivbord.">Mikrofon</th><th title="Lås för skrivbordet. Skrivbord med PIN öppnas inte via Moonlight.">Skrivbordets PIN</th><th title="Ta emot ljud från iPhone, iPad och Mac. Kräver appen Skrivbord. På wifi kan en plats i taget vara mottagare.">AirPlay</th><th title="Öppna Steam Big Picture ovanpå skrivbordet när det startar.">Big Picture</th><th>Admin</th><th>Lokalt vid start</th><th>Enhetsregler</th></tr></thead>
     <tbody id="seats"></tbody>
   </table>
+  </div>
   <div class="row">
     <button id="addSeat">+ Ny plats</button>
     <button class="primary" id="saveSeats" disabled>Spara platser</button>
@@ -242,11 +245,15 @@ function seatsToRestart() {
   }).filter(Boolean);
 }
 
+// AirPlay-högtalare visas utan IP-adress; äldre inställningar kan ha den med.
+const isSink = (k, saved) => !!saved && (saved === k.name || (k.name.startsWith('raop_') && saved.startsWith(k.name + '.')));
+
 function renderSeats() {
   const apps = [...new Set([...(state.seat_apps || []), ...(state.catalog || []), ...seatsDraft.map(s => s.app).filter(Boolean)])];
   $('#seats').innerHTML = seatsDraft.map((s, i) => {
     const outs = opt('*', 'Första lediga', s.output === '*') + state.outputs.map(o => opt(o.name, `${o.name} – ${o.desc}`, s.output === o.name)).join('');
-    const sinks = opt('', 'Automatiskt', !s.audio_sink) + state.sinks.map(k => opt(k.name, k.description || k.name, s.audio_sink === k.name)).join('');
+    const sinks = opt('', 'Automatiskt', !s.audio_sink) + state.sinks.map(k => opt(k.name, k.description || k.name, isSink(k, s.audio_sink))).join('')
+      + (s.audio_sink && !state.sinks.some(k => isSink(k, s.audio_sink)) ? opt(s.audio_sink, `${s.audio_sink} (finns inte just nu)`, true) : '');
     const known = (state.sources || []).some(k => k.name === s.microphone);
     const mics = opt('', 'Ingen', !s.microphone) + (state.sources || []).map(k => opt(k.name, k.description || k.name, s.microphone === k.name)).join('')
       + (s.microphone && !known ? opt(s.microphone, `${s.microphone} (inte inkopplad)`, true) : '');
@@ -365,7 +372,13 @@ document.addEventListener('input', e => {
   const s = seatsDraft[+t.dataset.i], k = t.dataset.k;
   if (k === 'default') seatsDraft.forEach((x, j) => x.default = j === +t.dataset.i);
   else if (k === 'local') s.local = t.checked;
-  else if (k === 'airplay' || k === 'big_picture') s[k] = t.checked;
+  else if (k === 'airplay') {
+    // Utan egna adresser (wifi) kan bara en plats vara mottagare.
+    if (t.checked && state.network === 'podman') seatsDraft.forEach(x => x.airplay = false);
+    s.airplay = t.checked;
+    renderSeats();
+  }
+  else if (k === 'big_picture') s[k] = t.checked;
   else if (k === 'res') {
     [s.width, s.height] = t.value ? t.value.split('x').map(Number) : [0, 0];
     const m = effMode(s);

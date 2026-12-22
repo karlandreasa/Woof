@@ -668,9 +668,16 @@ impl Daemon {
             return;
         }
         // Svarar inte ljudservern får det som spelar vara i fred till nästa gång.
-        let Ok(playing) = sound::playing() else {
+        let (Ok(playing), Ok(sinks)) = (sound::playing(), audio::sinks()) else {
             return;
         };
+        // En utgång som saknas (urkopplad, avstängd högtalare) ger tystnad tills den är tillbaka.
+        let wanted: HashMap<String, (String, String)> = wanted
+            .into_iter()
+            .filter_map(|(seat, (lobby, sink))| {
+                Some((seat, (lobby, audio::find_sink(&sinks, &sink)?)))
+            })
+            .collect();
         self.sounds.retain(|seat, f| {
             wanted
                 .get(seat)
@@ -729,10 +736,13 @@ impl Daemon {
     /// Startar, byter och stoppar AirPlay-mottagarna så att de följer platserna. En mottagare
     /// hör till ett visst skrivbord och görs om när skrivbordet startas om.
     fn supervise_airplay(&mut self) {
+        // Utan egna adresser (wifi) når telefoner bara datorns adress: en mottagare i taget.
+        let shared = network_mode() == "podman";
         let wanted: HashMap<String, String> = self
             .seats
             .iter()
             .filter(|s| s.cfg.airplay)
+            .take(if shared { 1 } else { usize::MAX })
             .filter_map(|s| Some((s.cfg.name.clone(), s.lobby_id.clone()?)))
             .collect();
         let old: Vec<String> = self
@@ -746,11 +756,7 @@ impl Daemon {
             self.airplay.remove(&seat);
         }
         for (seat, lobby) in wanted {
-            // I Podmans NAT-nätverk (wifi) når inga telefoner fram till mottagaren.
-            if self.airplay.contains_key(&seat)
-                || network_mode() == "podman"
-                || !airplay::seat_has_audio(&run_dir(), &seat)
-            {
+            if self.airplay.contains_key(&seat) || !airplay::seat_has_audio(&run_dir(), &seat) {
                 continue;
             }
             match self.image_ready(airplay::IMAGE) {
@@ -761,7 +767,7 @@ impl Daemon {
                     continue;
                 }
             }
-            match airplay::start(&run_dir(), &seat, &lobby) {
+            match airplay::start(&run_dir(), &seat, &lobby, shared) {
                 Ok(r) => {
                     self.note(format!("plats '{seat}': AirPlay-mottagare igång"));
                     self.airplay.insert(seat, r);
@@ -1637,7 +1643,10 @@ impl Daemon {
         let s = &mut self.seats[idx];
         s.last_viewer_launch = Instant::now();
         s.screen_on = true;
-        s.sink = sink.clone();
+        // Den valda utgången gäller även om den saknas just nu (se `supervise_sound`).
+        s.sink = sink
+            .clone()
+            .or_else(|| Some(s.cfg.audio_sink.clone()).filter(|c| !c.is_empty()));
         s.last_input_ms = input::now_ms();
         s.status = format!("kör på {output}");
         log::info!(
@@ -2300,6 +2309,13 @@ impl Daemon {
             })
         };
 
+        let own_airplay: Vec<&str> = self
+            .cfg
+            .seats
+            .iter()
+            .filter(|s| s.airplay)
+            .map(|s| s.name.as_str())
+            .collect();
         let view = json!({
             "seats": seats,
             "outputs": self.outputs.iter().map(|o| json!({
@@ -2308,7 +2324,7 @@ impl Daemon {
                     "width": m.width, "height": m.height, "hz": m.hz(),
                 })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
-            "sinks": self.sinks,
+            "sinks": audio::selectable(&self.sinks, &own_airplay),
             "devices": devices,
             "desktop": self.cfg.desktop,
             "power": self.cfg.power,

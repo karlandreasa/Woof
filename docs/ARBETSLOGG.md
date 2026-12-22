@@ -319,10 +319,13 @@ starta sedan om.
 13. AirPlay-mottagare på wifi (NAT) stöds inte. **Vald lösning:** en plats i taget kan vara
     AirPlay 2-mottagare på wifi, vald i webbgränssnittet; den använder datorns adress.
 
-**Läge 2026-12-22:** 12, 2 och 13 är kodade men **inte i repot än** (väntar på godkännande).
-Provat: 12 och valet i 13 i webbläsare; 2 på VM:en (högtalarna är valbara, en tyst utgång är
-standard, en ström vars utgång saknas kopplas inte om). Kvar: mottagaren i 13 med delad adress
-(startar om skrivborden), ljud till en riktig högtalare.
+**Läge 2026-12-22:** 12, 2 och 13 är införda. Provat: 12 och valet i 13 i webbläsare; 2 på VM:en
+(högtalarna är valbara, den tysta utgången `woof_tyst` är standard när inget ljudkort finns, en
+ström vars utgång saknas kopplas inte om); 13 på VM:en med påtvingat NAT-läge (en mottagare,
+annonserad med datorns adress genom datorns Avahi, port 7000 nås utifrån). **Inte provat:** ljud
+till en riktig högtalare, uppspelning från telefon i 13, riktigt wifi.
+AirPlay-högtalare sparas utan IP-adress (`raop_sink.<namn>.local`), eftersom adressen kan ändras.
+Woofs egna mottagare göms i listan, annars kan en plats spela till sig själv.
 
 ### Steg 1b: användare och inloggning (beställt 2026-12-22)
 24. **Användare i webbgränssnittet:** eget avsnitt för att skapa, byta namn på och ta bort
@@ -341,12 +344,13 @@ standard, en ström vars utgång saknas kopplas inte om). Kvar: mottagaren i 13 
       XFCE eller Steam Big Picture (ovanpå XFCE); förra valet är förvalt.
     - Sifferplatta som på en telefon, med bokstäver som minneshjälp (2 ABC, 3 DEF, 4 GHI, 5 JKL,
       6 MNO, 7 PQRS, 8 TUV, 9 WXYZ), sudda och OK. Inga å, ä, ö, * eller #. Ett tryck per
-      bokstav. Skrivna bokstäver räknas som sina siffror.
+      bokstav. Skrivna bokstäver räknas som sina siffror. Alla rader är lika höga.
     - Skärmtangentbord för *Lösenord*. Allt ska gå att styra med handkontroll, mus och pekskärm.
     - Fem fel ger väntetid som växer.
     - Koppla från: skrivbordet lever vidare, nästa anslutning kräver ny inloggning. *Logga ut* i
       startmenyn stänger skrivbordet. Automatisk inloggning kan väljas per klient (av från början).
-    - Fysiska platser har fast användare tills vidare.
+    - Fysiska platser har fast användare tills vidare. Andreas vill ha samma inloggning även där,
+      men senare.
     - *Prova först:* en enkel inloggningsskärm som app i Wolf, där woof-seatd ansluter klienten till
       skrivbordet efteråt (samma väg som idag från väntebilden). Kontrollera särskilt att en
       återupptagen Moonlight-session inte går förbi inloggningen.
@@ -523,4 +527,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Beställt i steg 2: valbara riktiga tidsstämplar i Moonlight-strömmen (23). |
 | 2026-12-22 | Listan omordnad: VRR beställd som eget steg 2 (patch i bildytan), Wolf från källkod steg 3 med tidsstämplar sist (låg prioritet). |
 | 2026-12-22 | Punkt 2 ändrad: AirPlay-högtalare ska vara valbara i webbgränssnittet men aldrig förvalda (inte infört i koden än). |
-| 2026-12-22 | Steg 0 gjort (omstart med 84d4f00). Steg 1 kodat och delvis provat, inte i repot än. Beställt: användare och inloggningsskärm i Moonlight (steg 1b, 24 och 25). |
+| 2026-12-22 | Steg 0 gjort (omstart med 84d4f00). Steg 1 infört (12, 2, 13), ljud och riktigt wifi återstår att prova. Beställt: användare och inloggningsskärm i Moonlight (steg 1b, 24 och 25). |

@@ -6,6 +6,9 @@
   <port protocol="tcp" port="47989"/>
   <port protocol="tcp" port="48010"/>
   <port protocol="tcp" port="8090"/>
+  <!-- AirPlay-mottagare med datorns adress (wifi) -->
+  <port protocol="tcp" port="7000"/>
+  <port protocol="udp" port="319-320"/>
   <port protocol="udp" port="47999"/>
   <port protocol="udp" port="48100"/>
   <port protocol="udp" port="48200"/>
