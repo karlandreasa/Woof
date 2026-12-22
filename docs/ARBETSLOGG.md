@@ -306,7 +306,15 @@ något är klart.
 7b. **Vibration i handkontroller via Moonlight:** kontroller som ansluts via Moonlight ska
     vibrera som vanligt (Wolf skickar vibrationen tillbaka till klienten). Kontrollera att det
     fungerar även när Moonlight-klienten är ansluten till en plats skrivbord (lobby), och rätta
-    om inte. Lokala kontroller: diskuteras (se samtalet 2026-12-22).
+    om inte.
+7c. **Lokala handkontroller direkt in i skrivbordet** (Andreas val 2026-12-22, alternativ a):
+    i stället för att woof-seatd översätter kontrollen till Moonlight-inmatning (virtuell
+    Xbox-kontroll) skickas den riktiga kontrollens enheter (`event` och `hidraw`) in i platsens
+    container. Spel och Steam ser den riktiga kontrollen: vibration, gyro, pekyta, lampor och
+    Steam Input som på en vanlig dator. Kräver att enheter kan läggas till och tas bort i en
+    container som redan körs (inkoppling, urkoppling, flytt mellan platser); undersök om
+    Wolfs mekanism för sina virtuella enheter kan återanvändas. Tangentbord och möss fortsätter
+    som idag. Valdes före alternativet att bara skicka tillbaka vibrationen.
 
 **Kända fel**
 8. Startas ett skrivbord om medan en Moonlight-klient är ansluten bryts klientens ström; den
@@ -398,3 +406,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Användare per plats och Moonlight-klient, tidszon. Allt från dagens prov på VM:en inlagt i repot, byggen startade. |
 | 2026-12-22 | Att-göra samlat i en lista; nytt: ny plats utan omstart av Wolf, raop bort i hela projektet. |
 | 2026-12-22 | Lösningar valda för kända fel 8–13 (8: återanslutning räcker, 9: storleksbyte i Wolf med val per plats, 10: visning med Wolfs GStreamer, 11: /dev/fuse, 12: rullning, 13: en AirPlay-plats på wifi). |
+| 2026-12-22 | Beställt: vibration via Moonlight (7b) och lokala handkontroller direkt in i skrivbordet (7c). |
