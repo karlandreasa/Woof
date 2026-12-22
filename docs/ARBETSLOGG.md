@@ -133,7 +133,7 @@ Senast uppdaterad: 2026-12-22
     Provat: strömmen kommer tillbaka till skärmen efter släckt/tänd. Hörbart ljud bekräftat.
   - **AirPlay-högtalare som utgångar:** Fedoras `pipewire.conf.d/50-raop.conf` gjorde Sonos m.fl.
     till standardutgång när skärmen släcktes. Automatiskt väljer aldrig `raop_*`. Filen är
-    borttagen på VM:en (till omstart); beslut om avbildningen återstår.
+    borttagen på VM:en (till omstart); beslut för avbildningen: se punkt 2 i Att göra.
   - XFCE-skärmlåset: `retro` har inget lösenord, så det går inte att låsa upp. Avstängt i
     platsens hem (`xfce4-screensaver /lock/enabled=false`). Startmenyns ikon satt till
     `org.xfce.panel.applicationsmenu` (GoW-avbildningen pekar på `xubuntu-logo` som saknas; den
@@ -299,10 +299,18 @@ starta sedan om.
 12 först, eftersom stegen nedan lägger till val per plats och gör tabellen bredare.
 12. Platstabellen i webbgränssnittet är bredare än sin ruta. **Vald lösning:** tabellen kan
     rullas i sidled inom rutan.
-2. **AirPlay-högtalare som ljudutgång bort i hela projektet:** Fedoras
-   `pipewire.conf.d/50-raop.conf` (gjorde Sonos m.fl. till standardutgång när skärmen
-   släcktes) ska bort i systemavbildningen, inte bara på VM:en. Woofs egna AirPlay-mottagare
-   per plats påverkas inte.
+2. **AirPlay-högtalare (t.ex. Sonos) valbara men aldrig förvalda** (Andreas beslut 2026-12-22,
+   ersätter "raop bort i hela projektet"): de ska gå att välja per plats i webbgränssnittet, men
+   aldrig väljas av sig själva, inte ens när ingen annan ljudutgång finns.
+   - Fedoras `pipewire.conf.d/50-raop.conf` behålls i systemavbildningen (sökningen behövs för
+     att högtalarna ska synas). I skrivbordsavbildningarna är den fortsatt borttagen.
+   - *Automatiskt* väljer dem redan aldrig (`is_network` i `audio.rs`); lägg till ett test.
+   - Spärra reservvägen: platsens ljudström (`sound.rs`) får bara spela på sin egen utgång.
+     Saknas den ska det bli tyst, inte falla tillbaka på standardutgången.
+   - En AirPlay-högtalare får inte bli standardutgång på värden.
+   - Märk dem i listan, t.ex. "AirPlay: Vardagsrum".
+   - Prova på VM:en med riktiga högtalare (Andreas tror att de fungerat som utgång från Fedora
+     KDE) och mät fördröjningen. Woofs egna AirPlay-mottagare per plats påverkas inte.
 13. AirPlay-mottagare på wifi (NAT) stöds inte. **Vald lösning:** en plats i taget kan vara
     AirPlay 2-mottagare på wifi, vald i webbgränssnittet; den använder datorns adress.
 
@@ -471,3 +479,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | VRR utredd (Wolfs bildyta renderar i fast takt; ändring i woof-wolf behövs), lagd som idé 22. |
 | 2026-12-22 | Beställt i steg 2: valbara riktiga tidsstämplar i Moonlight-strömmen (23). |
 | 2026-12-22 | Listan omordnad: VRR beställd som eget steg 2 (patch i bildytan), Wolf från källkod steg 3 med tidsstämplar sist (låg prioritet). |
+| 2026-12-22 | Punkt 2 ändrad: AirPlay-högtalare ska vara valbara i webbgränssnittet men aldrig förvalda (inte infört i koden än). |
