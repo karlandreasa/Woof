@@ -1,13 +1,18 @@
 # Byggs med apps/ som kontext: podman build -f apps/wolf/Containerfile apps
 #
-# Wolf stable med en enda ändring: videodelen (gst-wayland-display) byggs om med rättningen av
-# CUDA-kontexten, som annars släpps en gång för mycket och kraschar hela Wolf när ett skrivbord
-# startas om. Rättningen är utvecklarnas egen (gst-wayland-display 72922fe), men den finns inte
-# i Wolf stable. När den gör det: ta bort den här avbildningen och peka wolf.container på
+# Wolf stable med Woofs rättningar. Videodelen (gst-wayland-display) och Wolf självt byggs om från
+# samma källkod som BASE_IMAGE:
+#
+# - cuda-kontext.patch (videodelen): CUDA-kontexten släpps annars en gång för mycket och kraschar
+#   hela Wolf när ett skrivbord startas om. Utvecklarnas egen rättning (gst-wayland-display
+#   72922fe), som inte finns i Wolf stable.
+# - frankoppling.patch (Wolf): en klient som kopplar från inne i ett skrivbord skadar annars Wolf.
+#
+# När Wolf stable har båda: ta bort den här avbildningen och peka wolf.container på
 # ghcr.io/games-on-whales/wolf:stable igen.
 #
 # Allt är låst till versionerna som hör ihop: BASE_IMAGE byggdes med WAYLAND_DISPLAY_REV och
-# GStreamer 1.26.7 (se docker/wolf.Dockerfile i Wolf). Byt alla tre samtidigt.
+# GStreamer 1.26.7 (se docker/wolf.Dockerfile i Wolf). Byt dem och WOLF_REV samtidigt.
 ARG BASE_IMAGE=ghcr.io/games-on-whales/wolf@sha256:1e90e85a0527ea399e239efc9a1331d7fd702045c8540ec8cf0c816fdf090aa8
 ARG GSTREAMER_IMAGE=ghcr.io/games-on-whales/gstreamer:1.26.7
 
@@ -23,6 +28,36 @@ RUN git clone https://github.com/games-on-whales/gst-wayland-display /src \
     && cargo build --release --locked --workspace --features cuda \
     && strip target/release/libgstwaylanddisplaysrc.so
 
+# Wolf självt, från samma källkod som BASE_IMAGE (dess etikett org.opencontainers.image.revision),
+# med Woofs patchar. Beroenden och flaggor som i Wolfs docker/wolf.Dockerfile.
+FROM ${GSTREAMER_IMAGE} AS wolf
+ARG WOLF_REV=1794ab4444981d4e03f71ab729f3a1d2cafcdf4b
+# Antal samtidiga byggprocesser (tomt = alla kärnor). Varje process kan ta 1-2 GB minne.
+ARG JOBS=
+RUN dnf install -y ninja-build cmake pkg-config git clang gcc-c++ glibc-static libstdc++-static \
+    boost-devel boost-static wayland-devel libinput-devel libxkbcommon-devel mesa-libgbm-devel \
+    libcurl-devel openssl-devel libevdev-devel pulseaudio-libs-devel libunwind-devel systemd-devel \
+    libdrm-devel pciutils-devel glib2-devel mesa-libEGL-devel mesa-libGLES-devel libglvnd-devel \
+    && dnf clean all
+# Wolf byggs mot samma bildyta som den körs med.
+COPY --from=bygg /src /src
+RUN dnf install -y rust cargo && cd /src && cargo install cargo-c@0.10.23 --locked \
+    && PATH="$HOME/.cargo/bin:$PATH" cargo cinstall --features=cuda --prefix=/usr/local/lib/x86_64-linux-gnu/ \
+       --libdir=/usr/local/lib/x86_64-linux-gnu/gstreamer-1.0
+RUN git clone https://github.com/games-on-whales/wolf /wolf && cd /wolf && git checkout "${WOLF_REV}"
+WORKDIR /wolf
+RUN cmake -B/bygge -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_STANDARD=20 -DCMAKE_CXX_EXTENSIONS=OFF \
+    -DCMAKE_CXX_FLAGS="-Wno-missing-template-arg-list-after-template-kw" -DBUILD_SHARED_LIBS=OFF \
+    -DBoost_USE_STATIC_LIBS=ON -DBUILD_FAKE_UDEV_CLI=ON -DBUILD_TESTING=OFF -G Ninja
+# Först utan patchar: ett eget lager, så att en ändrad patch bara bygger om det som ändrats.
+RUN ninja -C /bygge ${JOBS:+-j${JOBS}} wolf
+# frankoppling: en klient som kopplar från inne i ett skrivbord skadade Wolf (punkt 26 i arbetsloggen).
+COPY wolf/frankoppling.patch /tmp/
+RUN git apply /tmp/frankoppling.patch && ninja -C /bygge ${JOBS:+-j${JOBS}} wolf
+
 FROM ${BASE_IMAGE}
 COPY --from=bygg /src/target/release/libgstwaylanddisplaysrc.so \
     /usr/local/lib/x86_64-linux-gnu/gstreamer-1.0/libgstwaylanddisplaysrc.so
+COPY --from=wolf /bygge/src/moonlight-server/wolf /wolf/wolf
+# Samma libicu som programmet länkats mot (som i Wolfs egen Dockerfile).
+COPY --from=wolf /usr/lib64/libicu*.so.* /usr/lib64/

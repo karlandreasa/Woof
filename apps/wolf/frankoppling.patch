@@ -1,0 +1,102 @@
+diff --git a/src/moonlight-server/sessions/lobbies.cpp b/src/moonlight-server/sessions/lobbies.cpp
+index 2233442..fd03fb9 100644
+--- a/src/moonlight-server/sessions/lobbies.cpp
++++ b/src/moonlight-server/sessions/lobbies.cpp
+@@ -1,3 +1,4 @@
++#include <algorithm>
+ #include <immer/vector_transient.hpp>
+ #include <sessions/common.hpp>
+ #include <sessions/handlers.hpp>
+@@ -8,6 +9,12 @@
+ 
+ namespace wolf::core::sessions {
+ 
++static bool is_connected(const events::Lobby &lobby, std::size_t moonlight_session_id) {
++  auto id = std::to_string(moonlight_session_id);
++  immer::vector<immer::box<std::string>> sessions = lobby.connected_sessions->load();
++  return std::any_of(sessions.begin(), sessions.end(), [&id](const immer::box<std::string> &s) { return *s == id; });
++}
++
+ /**
+  * @brief Removes the StreamSession from the input Lobby and switches everything to the original session
+  *
+@@ -16,7 +23,8 @@ namespace wolf::core::sessions {
+  */
+ void leave_lobby(const std::shared_ptr<events::EventBusType> &ev_bus,
+                  const events::Lobby &lobby,
+-                 const events::StreamSession &session) {
++                 const events::StreamSession &session,
++                 bool stream_is_over = false) {
+   logs::log(logs::info, "[LOBBY] Session {} leaving lobby {}", session.session_id, lobby.id);
+   // Remove the current session from the lobby list
+   lobby.connected_sessions->update([session](const immer::vector<immer::box<std::string>> &connected_sessions) {
+@@ -53,10 +61,14 @@ void leave_lobby(const std::shared_ptr<events::EventBusType> &ev_bus,
+   }
+   // TODO: hotplug pen_tablet and touch_screen
+ 
+-  // Switch audio/video gstreamer stream producers
+-  ev_bus->fire_event(immer::box<events::SwitchStreamProducerEvents>{
+-      events::SwitchStreamProducerEvents{.session_id = session.session_id,
+-                                         .interpipe_src_id = std::to_string(session.session_id)}});
++  // Switch audio/video gstreamer stream producers.
++  // Not when the stream itself is ending: its pipelines are being torn down (EOS), and changing
++  // `listen-to` on a dying interpipesrc leaves a dangling listener behind in the lobby.
++  if (!stream_is_over) {
++    ev_bus->fire_event(immer::box<events::SwitchStreamProducerEvents>{
++        events::SwitchStreamProducerEvents{.session_id = session.session_id,
++                                           .interpipe_src_id = std::to_string(session.session_id)}});
++  }
+ 
+   if (lobby.stop_when_everyone_leaves && lobby.connected_sessions->load()->size() == 0) {
+     // Nobody left in the lobby, and it's set to stop when everyone leaves
+@@ -267,6 +279,8 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
+                     "[LOBBY] Failed to leave lobby: lobby {} or session {} not found",
+                     leave_lobby_event->lobby_id,
+                     leave_lobby_event->moonlight_session_id);
++        } else if (!is_connected(lobby.value(), leave_lobby_event->moonlight_session_id)) {
++          // Already out, see on_moonlight_session_over
+         } else {
+           leave_lobby(app_state->event_bus, lobby.value(), session.value());
+         }
+@@ -330,10 +344,16 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
+         }
+       }));
+ 
+-  auto on_moonlight_session_over = [app_state](std::size_t moonlight_session_id) {
++  auto on_moonlight_session_over = [app_state](std::size_t moonlight_session_id, bool stream_is_over) {
+     immer::vector<events::Lobby> lobbies = app_state->lobbies->load();
+     if (auto lobby = state::get_lobby_by_connected_session(lobbies, std::to_string(moonlight_session_id))) {
+       logs::log(logs::info, "[LOBBY] Moonlight stream {} over, leaving lobby {}", moonlight_session_id, lobby->id);
++      if (stream_is_over) {
++        auto sessions = app_state->running_sessions->load();
++        if (auto session = state::get_session_by_id(sessions.get(), moonlight_session_id)) {
++          leave_lobby(app_state->event_bus, lobby.value(), session.value(), true);
++        }
++      }
+       // Fire the LeaveLobbyEvent so that it can also be picked up by WolfUI via SSE
+       app_state->event_bus->fire_event(immer::box<events::LeaveLobbyEvent>{
+           events::LeaveLobbyEvent{.lobby_id = lobby->id, .moonlight_session_id = moonlight_session_id}});
+@@ -343,20 +363,20 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
+   // When a Moonlight client Pauses a session, we get the user out of a lobby
+   handlers.push_back(app_state->event_bus->register_handler<immer::box<events::PauseStreamEvent>>(
+       [=](const immer::box<events::PauseStreamEvent> &pause_stream_event) {
+-        on_moonlight_session_over(pause_stream_event->session_id);
++        on_moonlight_session_over(pause_stream_event->session_id, true);
+       }));
+ 
+   // When a Moonlight client Stops a session, we get the user out of a lobby
+   handlers.push_back(app_state->event_bus->register_handler<immer::box<events::StopStreamEvent>>(
+       [=](const immer::box<events::StopStreamEvent> &stop_stream_event) {
+-        on_moonlight_session_over(stop_stream_event->session_id);
++        on_moonlight_session_over(stop_stream_event->session_id, true);
+       }));
+ 
+   // When a client presses the WolfUI special combo, we get the user out of the lobby (and back to WolfUI)
+   handlers.push_back(app_state->event_bus->register_handler<immer::box<events::ClientWolfUIComboEvent>>(
+       [=](const immer::box<events::ClientWolfUIComboEvent> &event) {
+         logs::log(logs::info, "Detected WolfUI combo for session {}", event->session_id);
+-        on_moonlight_session_over(event->session_id);
++        on_moonlight_session_over(event->session_id, false);
+       }));
+ 
+   return handlers.persistent();

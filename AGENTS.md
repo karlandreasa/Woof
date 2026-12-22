@@ -62,11 +62,12 @@ utvecklingsmiljö utan grafikkort.
 
 ## Vår Wolf (`apps/wolf`, `woof-wolf`)
 
-- Idag: Wolf stable (låst med digest) där bara bildytan (gst-wayland-display, låst till
-  `016b4fc`) byggs om med patchar ur `apps/wolf/*.patch`. Nya ändringar i bildytan (t.ex. VRR,
-  steg 2) läggs som egna patchfiler på samma sätt.
-- Ändringar i Wolf självt (C++, t.ex. nya API-anrop för steg 3) kräver att hela Wolf byggs från
-  källkod i `apps/wolf`, låst till samma version. Gör det en gång för alla Wolf-punkter i steget.
+- Wolf stable (låst med digest) där bildytan (gst-wayland-display, `016b4fc`) och Wolf självt
+  (C++, `WOLF_REV`) byggs om från samma källkod med patchar ur `apps/wolf/*.patch`. Varje ändring
+  är en egen patchfil.
+- Bygg lokalt: `podman build --build-arg JOBS=6 -f apps/wolf/Containerfile apps` (varje process kan
+  ta 1 GB minne). För prov på maskinen räcker det att föra över `/wolf/wolf` och lägga det ovanpå
+  avbildningen som finns där.
 - Versionerna hör ihop (Wolf, bildytan och GStreamer 1.26.7); byt dem samtidigt.
 - `woof-wolf` måste vara byggd och publik på ghcr.io innan en systemavbildning som pekar på en
   ny version publiceras.
