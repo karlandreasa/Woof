@@ -282,19 +282,21 @@ Senast uppdaterad: 2026-12-22
 
 ## Att göra (enda listan)
 
-Ordnad 2026-12-22 i grupper som görs tillsammans, eftersom de rör samma delar av Woof (färre
-omskrivningar och fel på vägen). Numren är kvar från tidigare, så att hänvisningar stämmer.
-Bocka av här och flytta till Status när något är klart. Prova det gruppen rör (punkt 15) efter
-varje grupp.
+Ordnad 2026-12-22 (sista gången 22:15) i steg som görs i den här ordningen. Punkter i samma steg
+rör samma delar av Woof och görs tillsammans (färre omskrivningar och fel på vägen). Numren är
+kvar från tidigare, så att hänvisningar stämmer. Allt under Steg 0–5 är beställt av Andreas
+utom där det står förslag. Bocka av här och flytta till Status när något är klart. Prova det
+steget rör (punkt 15) efter varje steg.
 
 ### Steg 0: grundprov innan något mer ändras
 Så att senare fel går att skilja från gamla. Gör först `bootc status` och `bootc upgrade` (eller
-*Uppdatera nu*), så att dagens systemavbildning (84d4f00) är förberedd, och starta sedan om.
+*Uppdatera nu*), så att senaste systemavbildningen (84d4f00 eller nyare) är förberedd, och
+starta sedan om.
 14. Omstart av hela datorn med allt inbyggt i systemavbildningen (fast IP-pod, Nvidia, ljud,
     `woof-wolf`).
 
 ### Steg 1: snabba vinster
-12 först, eftersom grupperna nedan lägger till val per plats och gör tabellen bredare.
+12 först, eftersom stegen nedan lägger till val per plats och gör tabellen bredare.
 12. Platstabellen i webbgränssnittet är bredare än sin ruta. **Vald lösning:** tabellen kan
     rullas i sidled inom rutan.
 2. **AirPlay-högtalare som ljudutgång bort i hela projektet:** Fedoras
@@ -304,12 +306,44 @@ Så att senare fel går att skilja från gamla. Gör först `bootc status` och `
 13. AirPlay-mottagare på wifi (NAT) stöds inte. **Vald lösning:** en plats i taget kan vara
     AirPlay 2-mottagare på wifi, vald i webbgränssnittet; den använder datorns adress.
 
-### Steg 2: ändringar i vår Wolf (`woof-wolf`)
-En ombyggnad och provomgång av Wolf, och en samling ändringar att underhålla tills Wolf själva
-har stödet. 8 provas här eftersom båda ändringarna påverkar när skrivbord startas om.
+### Steg 2: VRR (Wolfs bildyta, patch i `woof-wolf`)
+Viktigast av Andreas önskemål och billigast att bygga: bildytan patchas på samma sätt som
+CUDA-rättningen, utan att hela Wolf byggs om. Kan provas direkt på VM:en (RTX 3060, 120 Hz-skärm).
+22. **Variabel uppdateringsfrekvens (VRR), lokalt och via Moonlight** (beställt 2026-12-22,
+    viktigt för Andreas; utredning nedan):
+    - *Hindret:* Wolfs bildyta (gst-wayland-display, `comp/mod.rs`, `Command::Buffer`)
+      renderar en ny bild för varje begäran, tidigast en bildtid efter förra (`frame_interval`
+      av lobbyns fps), även utan ny skada (`damage`). Spelens frame callbacks skickas bara då.
+      Resultat: fast takt = platsens Hz, upprepade bilder när spelet är långsammare. Samma i
+      Wolf stable (016b4fc) och i senaste main.
+    - *Ändring som behövs (i `woof-wolf`):* vid begäran utan ny skada vänta på nästa commit från
+      ett fönster (eller pekarrörelse), men högst t.ex. 1/30 s (upprepa då bilden så att
+      strömmen inte svälter) och tidigast en bildtid vid maxtakten. Tidsstämplarna är redan
+      verkliga (`do_timestamp`), så nedströms klarar variabel takt.
+    - *Moonlight:* hårdvarukodarna (nvcodec, va, qsv, vulkan) har ingen `videorate`, bara
+      mjukvarukodarna (x264/x265) tvingar fast takt. Wolfs video-RTP har tidsstämpel 0, så
+      klienten visar bilder när de kommer (med V-Sync/frame pacing av i Moonlight följer en
+      VRR-skärm med). Ev. förbättring: riktiga RTP-tidsstämplar.
+    - *Lokalt:* Woofs visning visar redan varje bild direkt (`sync=false`); behövs
+      `adaptive_sync on` för skärmen i Sway (val i webbgränssnittet).
+    - Inget arbete om VRR hittat uppströms (Wolf, gst-wayland-display).
+    - KDE eller XFCE spelar ingen roll: skrivbordet kör inuti Wolfs bildyta, som sätter takten.
+    - *Plan:* (1) ändringen i bildytan som en patch i `apps/wolf` (samma sätt som
+      `cuda-kontext.patch`, ingen ombyggnad av hela Wolf); (2) val per skärm/plats i
+      webbgränssnittet som sätter `adaptive_sync on` i Sway; (3) mät bildtider lokalt (spel med
+      fps under skärmens maxtakt) och via Moonlight på PC med V-Sync/frame pacing av.
+    - Kräver skärm med FreeSync/G-Sync Compatible. Andreas skärm: 3440×1440, 120 Hz (DP-3).
+
+### Steg 3: Wolf byggd från källkod (`woof-wolf`)
+Punkt 9 kräver ett nytt API-anrop i Wolf (C++), och troligen även 1. Då byggs hela Wolf från
+källkod i `apps/wolf` (låst till samma version som idag) – en ombyggnad och provomgång. 9 rör
+samma del av bildytan som VRR (läge och takt), så kontrollera att VRR fungerar efter 9. 8 provas
+här eftersom båda ändringarna påverkar när skrivbord startas om. 23 sist och bara om tid finns.
 1. **Ny plats utan att starta om Wolf.** Idag startas Wolf om när en plats läggs till (för att
    platsens fasta klient i `config.toml` ska läsas in), och då stängs alla skrivbord. Ska
    fungera utan att andra platser påverkas.
+   **Undersök först** om det går utan ändring i Wolf (t.ex. via Wolfs parnings-API, som lägger
+   till en klient medan Wolf kör); i så fall görs punkten i woof-seatd och flyttas till steg 1.
 9. **Moonlight-upplösning:** Wolf ändrar inte storlek på en lobby som körs. **Vald lösning:**
    ändra storlek medan skrivbordet körs, via ett nytt API-anrop i vår Wolf-avbildning
    (`woof-wolf`; gst-wayland-display klarar redan storleksbyte). Val **per plats**, "Låt
@@ -319,16 +353,15 @@ har stödet. 8 provas här eftersom båda ändringarna påverkar när skrivbord 
    får ansluta igen. **Beslut (Andreas):** det är okej att ansluta igen, så länge man släpps in
    direkt och allt annat fungerar. Ingen automatisk återanslutning; kontrollera att en ny
    anslutning efter omstart går in direkt (se Att prova).
-
-23. **Riktiga tidsstämplar i Moonlight-strömmen, valbart** (beställt 2026-12-22, om Wolf ändå
-    byggs från källkod för 1 eller 9): Wolfs video-RTP har alltid tidsstämpel 0
+23. **Riktiga tidsstämplar i Moonlight-strömmen, valbart** (beställt 2026-12-22, **låg prioritet**:
+    görs bara om hela Wolf ändå byggs från källkod för 1 eller 9, och efter dem): Wolfs video-RTP har alltid tidsstämpel 0
     (`gst-plugin/video.hpp`, `create_rtp_header`). Ny inställning i `rtpmoonlightpay_video`
     (t.ex. `real-timestamps`) som sätter bildens PTS i 90 kHz. Kryssruta i webbgränssnittet, av
     som standard; woof-seatd skriver den i paketerarens rad i Wolfs `config.toml`. Gäller efter
     omstart av Wolf (varna i webbgränssnittet, skrivborden startas om). Nyttan beror på om
     klienten använder tidsstämplarna; mät jämnheten i Moonlight före och efter.
 
-### Steg 3: enheter in i skrivborden
+### Steg 4: enheter in i skrivborden
 Samma mekanism (enheter och säkerhetsprofil för skrivbordscontainrarna). Vibration via
 Moonlight provas samtidigt, så att riktiga lokala kontroller och Moonlights virtuella fungerar
 bredvid varandra.
@@ -348,7 +381,7 @@ bredvid varandra.
     fungerar även när Moonlight-klienten är ansluten till en plats skrivbord (lobby), och rätta
     om inte.
 
-### Steg 4: grafikkort och bildväg (störst; hybriddelen kräver Andreas laptop)
+### Steg 5: grafikkort och bildväg (störst; hybriddelen kräver Andreas laptop)
 10 och 3 skriver båda om visningen; 4 och 7 är samma val från två håll; 5 ligger i samma
 inställningar; 6 behövs för att välja kort och varna. 16 visas där drivrutin och kort ändå visas.
 10. Bredder som inte går jämnt ut (GStreamer 1.26 i Wolf och 1.28 på värden: `GstVideoMeta`
@@ -357,6 +390,7 @@ inställningar; 6 behövs för att välja kort och varna. 16 visas där drivruti
     byter version). Att uppdatera GStreamer i Wolf valdes bort: felet kommer tillbaka vid
     nästa Fedora-byte, kräver eget bygge av Games on Whales GStreamer-kedja och risk för nya
     fel i Wolf.
+    När visningen skrivs om: kontrollera att VRR (22) fortfarande fungerar.
 3. **Hybriddatorer** (Intel + Nvidia, AMD + Nvidia, valfri kombination) och datorer med bara
    Intel. Bilden ska gå direkt mellan grafikkorten när det behövs, utan extra kopior i RAM.
    Hör ihop med: lokal bild på AMD/Intel (DMABuf-vägen har bara en ruta och flimrar; CUDA
@@ -385,25 +419,6 @@ inställningar; 6 behövs för att välja kort och varna. 16 visas där drivruti
 19. Ta en skärm med kortkommando (t.ex. Super+Ctrl+siffra).
 20. Webbkamera per plats.
 21. Frysa oanvända platser (`podman pause`).
-22. **Variabel uppdateringsfrekvens (VRR), lokalt och via Moonlight** (idé, utredd 2026-12-22,
-    inget ändrat):
-    - *Hindret:* Wolfs bildyta (gst-wayland-display, `comp/mod.rs`, `Command::Buffer`)
-      renderar en ny bild för varje begäran, tidigast en bildtid efter förra (`frame_interval`
-      av lobbyns fps), även utan ny skada (`damage`). Spelens frame callbacks skickas bara då.
-      Resultat: fast takt = platsens Hz, upprepade bilder när spelet är långsammare. Samma i
-      Wolf stable (016b4fc) och i senaste main.
-    - *Ändring som behövs (i `woof-wolf`):* vid begäran utan ny skada vänta på nästa commit från
-      ett fönster (eller pekarrörelse), men högst t.ex. 1/30 s (upprepa då bilden så att
-      strömmen inte svälter) och tidigast en bildtid vid maxtakten. Tidsstämplarna är redan
-      verkliga (`do_timestamp`), så nedströms klarar variabel takt.
-    - *Moonlight:* hårdvarukodarna (nvcodec, va, qsv, vulkan) har ingen `videorate`, bara
-      mjukvarukodarna (x264/x265) tvingar fast takt. Wolfs video-RTP har tidsstämpel 0, så
-      klienten visar bilder när de kommer (med V-Sync/frame pacing av i Moonlight följer en
-      VRR-skärm med). Ev. förbättring: riktiga RTP-tidsstämplar.
-    - *Lokalt:* Woofs visning visar redan varje bild direkt (`sync=false`); behövs
-      `adaptive_sync on` för skärmen i Sway (val i webbgränssnittet).
-    - Inget arbete om VRR hittat uppströms (Wolf, gst-wayland-display).
-    - KDE eller XFCE spelar ingen roll: skrivbordet kör inuti Wolfs bildyta, som sätter takten.
 
 ### Gjort från tidigare listor
 
@@ -455,3 +470,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Att-göra-listan ordnad i steg (grundprov, snabba vinster, Wolf, enheter, grafikkort). Paus: Andreas har inte tillgång till datorn. |
 | 2026-12-22 | VRR utredd (Wolfs bildyta renderar i fast takt; ändring i woof-wolf behövs), lagd som idé 22. |
 | 2026-12-22 | Beställt i steg 2: valbara riktiga tidsstämplar i Moonlight-strömmen (23). |
+| 2026-12-22 | Listan omordnad: VRR beställd som eget steg 2 (patch i bildytan), Wolf från källkod steg 3 med tidsstämplar sist (låg prioritet). |

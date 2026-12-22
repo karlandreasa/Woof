@@ -6,6 +6,14 @@ Det här är Woof – Wolf but tamed (SERVAND.se). Läs i den här ordningen inn
 2. `README.md` – vad Woof är och hur det installeras och används.
 3. `docs/WOLF-API.md` – Wolfs API och de egenheter Woof bygger på.
 
+## Var du börjar
+
+Arbeta efter **"Att göra (enda listan)"** i `docs/ARBETSLOGG.md`, steg för steg i den ordning
+som står där (Steg 0 först). Punkterna i ett steg görs tillsammans. Allt under Steg 0–5 är
+beställt utom det som står som förslag; idéerna är inte beställda. Berätta kort för Andreas vad
+du tänker göra i ett steg innan du börjar, och fråga om något i punkten är oklart. Prova det
+steget rör efter varje steg (punkt 15) och bocka av i listan.
+
 ## Arbetssätt
 
 - **Språk:** svenska i kod, kommentarer, loggmeddelanden, webbgränssnitt och dokumentation.
@@ -52,7 +60,22 @@ Testerna behöver bara Python 3.11+ och curl (ingen GPU, ingen riktig Wolf, inge
 Systemavbildningen byggs i GitHub Actions; den går inte att starta i en vanlig
 utvecklingsmiljö utan grafikkort.
 
+## Vår Wolf (`apps/wolf`, `woof-wolf`)
+
+- Idag: Wolf stable (låst med digest) där bara bildytan (gst-wayland-display, låst till
+  `016b4fc`) byggs om med patchar ur `apps/wolf/*.patch`. Nya ändringar i bildytan (t.ex. VRR,
+  steg 2) läggs som egna patchfiler på samma sätt.
+- Ändringar i Wolf självt (C++, t.ex. nya API-anrop för steg 3) kräver att hela Wolf byggs från
+  källkod i `apps/wolf`, låst till samma version. Gör det en gång för alla Wolf-punkter i steget.
+- Versionerna hör ihop (Wolf, bildytan och GStreamer 1.26.7); byt dem samtidigt.
+- `woof-wolf` måste vara byggd och publik på ghcr.io innan en systemavbildning som pekar på en
+  ny version publiceras.
+
 ## Byggen i GitHub Actions
+
+- **Nattbygget kan falla av yttre orsaker.** 2026-12-22 svarade inte negativo17.org; då kom
+  32-bitars Mesa från Fedora i annan version än basens och krockade ("conflicts with file from
+  package mesa-…"). Inget publiceras när bygget faller; kör om när förrådet svarar.
 
 - *Build container image* (systemet) byggs vid push till `main` och varje natt, men **inte**
   när bara `*.md`, `docs/**` eller `seatd/tests/**` ändrats (`paths-ignore` i `build.yml`).
