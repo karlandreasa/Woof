@@ -306,12 +306,19 @@ något är klart.
 
 **Kända fel**
 8. Startas ett skrivbord om medan en Moonlight-klient är ansluten bryts klientens ström; den
-   får ansluta igen.
-9. **Moonlight-upplösning:** Wolf ändrar inte storlek på en lobby som körs. Plan: plats med
-   skärm behåller skärmens läge (bilden skalas), plats utan skärm följer första klienten.
+   får ansluta igen. **Beslut (Andreas):** det är okej att ansluta igen, så länge man släpps in
+   direkt och allt annat fungerar. Ingen automatisk återanslutning; kontrollera att en ny
+   anslutning efter omstart går in direkt (se Att prova).
+9. **Moonlight-upplösning:** Wolf ändrar inte storlek på en lobby som körs. **Vald lösning:**
+   ändra storlek medan skrivbordet körs, via ett nytt API-anrop i vår Wolf-avbildning
+   (`woof-wolf`; gst-wayland-display klarar redan storleksbyte). Val **per plats**, "Låt
+   Moonlight ändra upplösningen": *Bara när ingen skärm är ansluten* (standard) / *Alltid* /
+   *Aldrig*.
 10. Bredder som inte går jämnt ut (GStreamer 1.26 i Wolf och 1.28 på värden: `GstVideoMeta`
     kan inte läsas).
 11. `/dev/fuse` saknas i skrivborden, så filväljaren i Flatpak-program når inte alla filer.
+    **Vald lösning:** ge skrivbordscontainrarna `/dev/fuse` så att dokumentportalen fungerar
+    som på en vanlig dator (kan kräva justerad säkerhetsprofil; provas).
 12. Platstabellen i webbgränssnittet är bredare än sin ruta. **Vald lösning:** tabellen kan
     rullas i sidled inom rutan.
 13. AirPlay-mottagare på wifi (NAT) stöds inte. **Vald lösning:** en plats i taget kan vara
@@ -321,7 +328,8 @@ något är klart.
 14. Omstart av hela datorn med allt inbyggt i systemavbildningen (fast IP-pod, Nvidia, ljud,
     `woof-wolf`).
 15. Steam-spel från start till slut; att dedup verkligen startar vid tomgång; riktig mikrofon;
-    riktig skärmkabel in/ur; Moonlight med riktig klient för användare utan plats; reserven
+    riktig skärmkabel in/ur; Moonlight med riktig klient för användare utan plats; att
+    Moonlight släpps in direkt efter att skrivbordet startats om; reserven
     när routern inte svarar på DHCP; skärmsläckaren och spel som själva döljer pekaren.
 
 **Förslag (inte godkända)**
