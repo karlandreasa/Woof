@@ -312,8 +312,10 @@ något är klart.
 10. Bredder som inte går jämnt ut (GStreamer 1.26 i Wolf och 1.28 på värden: `GstVideoMeta`
     kan inte läsas).
 11. `/dev/fuse` saknas i skrivborden, så filväljaren i Flatpak-program når inte alla filer.
-12. Platstabellen i webbgränssnittet är bredare än sin ruta.
-13. AirPlay-mottagare på wifi (NAT) stöds inte.
+12. Platstabellen i webbgränssnittet är bredare än sin ruta. **Vald lösning:** tabellen kan
+    rullas i sidled inom rutan.
+13. AirPlay-mottagare på wifi (NAT) stöds inte. **Vald lösning:** en plats i taget kan vara
+    AirPlay 2-mottagare på wifi, vald i webbgränssnittet; den använder datorns adress.
 
 **Att prova**
 14. Omstart av hela datorn med allt inbyggt i systemavbildningen (fast IP-pod, Nvidia, ljud,
