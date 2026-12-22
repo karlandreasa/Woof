@@ -292,8 +292,12 @@ steget rör (punkt 15) efter varje steg.
 Så att senare fel går att skilja från gamla. Gör först `bootc status` och `bootc upgrade` (eller
 *Uppdatera nu*), så att senaste systemavbildningen (84d4f00 eller nyare) är förberedd, och
 starta sedan om.
-14. Omstart av hela datorn med allt inbyggt i systemavbildningen (fast IP-pod, Nvidia, ljud,
-    `woof-wolf`).
+14. Omstart av hela datorn med allt inbyggt i systemavbildningen. **Gjort 2026-12-22** med
+    84d4f00: båda platserna fick samma IP-adresser som före omstarten, Nvidia, publicerade
+    `woof-wolf`, AirPlay-mottagarna och båda skrivborden startade. **Inte provat:** bild på skärm
+    och ljud via ljudkort (ingen skärm ansluten, se "Väntar på skärm och ljud").
+    `mcelog` (stöder inte AMD) och `systemd-remount-fs` visas som fallerade; det senare gjorde
+    det även före uppdateringen.
 
 ### Steg 1: snabba vinster
 12 först, eftersom stegen nedan lägger till val per plats och gör tabellen bredare.
@@ -309,10 +313,43 @@ starta sedan om.
      Saknas den ska det bli tyst, inte falla tillbaka på standardutgången.
    - En AirPlay-högtalare får inte bli standardutgång på värden.
    - Märk dem i listan, t.ex. "AirPlay: Vardagsrum".
+   - Saknas utgången blir det tyst lokalt; ljudet i Moonlight påverkas inte.
    - Prova på VM:en med riktiga högtalare (Andreas tror att de fungerat som utgång från Fedora
      KDE) och mät fördröjningen. Woofs egna AirPlay-mottagare per plats påverkas inte.
 13. AirPlay-mottagare på wifi (NAT) stöds inte. **Vald lösning:** en plats i taget kan vara
     AirPlay 2-mottagare på wifi, vald i webbgränssnittet; den använder datorns adress.
+
+**Läge 2026-12-22:** 12, 2 och 13 är kodade men **inte i repot än** (väntar på godkännande).
+Provat: 12 och valet i 13 i webbläsare; 2 på VM:en (högtalarna är valbara, en tyst utgång är
+standard, en ström vars utgång saknas kopplas inte om). Kvar: mottagaren i 13 med delad adress
+(startar om skrivborden), ljud till en riktig högtalare.
+
+### Steg 1b: användare och inloggning (beställt 2026-12-22)
+24. **Användare i webbgränssnittet:** eget avsnitt för att skapa, byta namn på och ta bort
+    användare inklusive alla deras filer. Platser väljer användare i en lista (ingen fritext).
+    - Fast internt id per användare: namnbyte flyttar inga filer. Dagens platser blir användare
+      med sina hemmappar kvar.
+    - Borttagning visar storleken och kräver att namnet skrivs. Användaren får inte ha en plats.
+    - Samma användare på två platser nekas, som idag.
+    - Skrivbordsmiljön hör till användaren, inte till platsen eller klienten.
+    - Inloggning per användare: *Sifferkod* (4–12 siffror), *Lösenord* eller *Ingen*. Sparas som
+      hash. Ersätter platsens PIN. När koden sätts kan man skriva ett ord och se siffrorna.
+25. **Inloggningsskärm i Moonlight** (entunn klient, olika användare vid olika tillfällen):
+    Moonlight visar ett val, "Logga in", i stället för "Skrivbord" och "Steam Big Picture" (som
+    dessutom båda har Games on Whales bild med texten "XFCE").
+    - Välj användare, skriv kod. Körs skrivbordet redan kommer man direkt in. Annars väljer man KDE,
+      XFCE eller Steam Big Picture (ovanpå XFCE); förra valet är förvalt.
+    - Sifferplatta som på en telefon, med bokstäver som minneshjälp (2 ABC, 3 DEF, 4 GHI, 5 JKL,
+      6 MNO, 7 PQRS, 8 TUV, 9 WXYZ), sudda och OK. Inga å, ä, ö, * eller #. Ett tryck per
+      bokstav. Skrivna bokstäver räknas som sina siffror.
+    - Skärmtangentbord för *Lösenord*. Allt ska gå att styra med handkontroll, mus och pekskärm.
+    - Fem fel ger väntetid som växer.
+    - Koppla från: skrivbordet lever vidare, nästa anslutning kräver ny inloggning. *Logga ut* i
+      startmenyn stänger skrivbordet. Automatisk inloggning kan väljas per klient (av från början).
+    - Fysiska platser har fast användare tills vidare.
+    - *Prova först:* en enkel inloggningsskärm som app i Wolf, där woof-seatd ansluter klienten till
+      skrivbordet efteråt (samma väg som idag från väntebilden). Kontrollera särskilt att en
+      återupptagen Moonlight-session inte går förbi inloggningen.
 
 ### Steg 2: VRR (Wolfs bildyta, patch i `woof-wolf`)
 Viktigast av Andreas önskemål och billigast att bygga: bildytan patchas på samma sätt som
@@ -419,6 +456,12 @@ inställningar; 6 behövs för att välja kort och varna. 16 visas där drivruti
     Moonlight släpps in direkt efter att skrivbordet startats om; reserven
     när routern inte svarar på DHCP; skärmsläckaren och spel som själva döljer pekaren.
 
+### Väntar på skärm och ljud (Andreas, om några dagar)
+- Bild på skärmen och hörbart ljud via HDMI/DP efter omstart med 84d4f00.
+- Punkt 2: dra ur skärmen medan ljud spelas: tyst lokalt, inget ljud i någon AirPlay-högtalare,
+  Moonlight-ljudet fortsätter. Kommer skärmen tillbaka ska ljudet göra det.
+- Punkt 13 på en dator med riktigt wifi.
+
 ### Idéer (inte beställda)
 17. Grafikläge för MUX (envycontrol/supergfxctl), "gäller efter omstart". **Pausad** (Andreas
     kör alltid hybridläge; punkt 3 ska fungera bra i hybridläge).
@@ -480,3 +523,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Beställt i steg 2: valbara riktiga tidsstämplar i Moonlight-strömmen (23). |
 | 2026-12-22 | Listan omordnad: VRR beställd som eget steg 2 (patch i bildytan), Wolf från källkod steg 3 med tidsstämplar sist (låg prioritet). |
 | 2026-12-22 | Punkt 2 ändrad: AirPlay-högtalare ska vara valbara i webbgränssnittet men aldrig förvalda (inte infört i koden än). |
+| 2026-12-22 | Steg 0 gjort (omstart med 84d4f00). Steg 1 kodat och delvis provat, inte i repot än. Beställt: användare och inloggningsskärm i Moonlight (steg 1b, 24 och 25). |
