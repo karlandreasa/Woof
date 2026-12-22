@@ -315,7 +315,11 @@ något är klart.
    Moonlight ändra upplösningen": *Bara när ingen skärm är ansluten* (standard) / *Alltid* /
    *Aldrig*.
 10. Bredder som inte går jämnt ut (GStreamer 1.26 i Wolf och 1.28 på värden: `GstVideoMeta`
-    kan inte läsas).
+    kan inte läsas). **Vald lösning:** visningen på värden körs i en container från
+    `woof-wolf`-avbildningen, så att båda sidor alltid har samma GStreamer (även när Fedora
+    byter version). Att uppdatera GStreamer i Wolf valdes bort: felet kommer tillbaka vid
+    nästa Fedora-byte, kräver eget bygge av Games on Whales GStreamer-kedja och risk för nya
+    fel i Wolf.
 11. `/dev/fuse` saknas i skrivborden, så filväljaren i Flatpak-program når inte alla filer.
     **Vald lösning:** ge skrivbordscontainrarna `/dev/fuse` så att dokumentportalen fungerar
     som på en vanlig dator (kan kräva justerad säkerhetsprofil; provas).
@@ -389,3 +393,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Steam i skrivbordet med Big Picture ovanpå, KDE som val, företräde för den som spelar, dedup bara vid tomgång. |
 | 2026-12-22 | Användare per plats och Moonlight-klient, tidszon. Allt från dagens prov på VM:en inlagt i repot, byggen startade. |
 | 2026-12-22 | Att-göra samlat i en lista; nytt: ny plats utan omstart av Wolf, raop bort i hela projektet. |
+| 2026-12-22 | Lösningar valda för kända fel 8–13 (8: återanslutning räcker, 9: storleksbyte i Wolf med val per plats, 10: visning med Wolfs GStreamer, 11: /dev/fuse, 12: rullning, 13: en AirPlay-plats på wifi). |
