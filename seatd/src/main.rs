@@ -5,12 +5,17 @@
 //!   woof-seatd run [konfig]      kör (standard: /etc/woof/seats.toml)
 //!   woof-seatd wolf-env [konfig] miljövariabler för Wolf (tangentbord), används av woof-prepare
 
+mod airplay;
 mod audio;
 mod config;
 mod daemon;
 mod input;
 mod keymap;
+mod mic;
 mod packets;
+mod priority;
+mod seatnet;
+mod sound;
 mod sway;
 mod system;
 mod web;
@@ -58,8 +63,8 @@ fn list(cfg_path: &str) -> Result<()> {
     println!("== Skärmar ==");
     match sway::Sway::connect() {
         Ok(s) => {
-            for (name, desc) in s.outputs()? {
-                println!("  {name:<12} {desc}");
+            for o in s.outputs()? {
+                println!("  {:<12} {}", o.name, o.desc);
             }
         }
         Err(e) => println!("  (Sway körs inte: {e:#})"),

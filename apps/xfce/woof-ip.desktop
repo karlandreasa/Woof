@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Min IP-adress
+Comment=Visar skrivbordets IP-adress
+Exec=/usr/local/bin/woof-ip
+Icon=network-wired
+Categories=System;Network;
+Keywords=ip;nätverk;adress;

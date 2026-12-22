@@ -1,0 +1,11 @@
+#!/bin/bash
+# Startar Steam Big Picture ovanpå skrivbordet, eller öppnar det i ett Steam som redan körs.
+# Anropas av woof-seatd utifrån, så miljön hämtas från skrivbordet (XFCE eller KDE).
+for _ in $(seq 60); do
+    pid="$(pgrep -u "$(id -u)" -x 'xfdesktop|plasmashell' | head -n1)" && [[ -n "$pid" ]] && break
+    sleep 1
+done
+[[ -n "${pid:-}" ]] || { echo "skrivbordet är inte igång" >&2; exit 1; }
+while IFS= read -r -d '' v; do export "${v?}"; done < "/proc/$pid/environ"
+cd "$HOME" || exit 1
+setsid steam steam://open/bigpicture > "${XDG_RUNTIME_DIR:-/tmp}/woof-steam.log" 2>&1 < /dev/null &

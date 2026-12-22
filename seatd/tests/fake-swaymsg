@@ -1,9 +1,10 @@
 #!/bin/bash
 # Låtsas-swaymsg för integrationstester: två skärmar, loggar alla kommandon.
+# Finns filen $FAKE_SWAY_UNPLUGGED är DP-2 urkopplad.
 echo "swaymsg $*" >> "${FAKE_SWAY_LOG:-/dev/null}"
 case "$*" in
   "-t get_version") echo '{"human_readable":"1.10"}';;
-  "-t get_outputs -r") echo '[{"name":"HDMI-A-1","make":"Dell","model":"U2720Q","serial":"X1","current_mode":{"width":3840,"height":2160}},{"name":"DP-2","make":"LG","model":"27GL","serial":"Y2","current_mode":{"width":2560,"height":1440}}]';;
+  "-t get_outputs -r") if [[ -e "${FAKE_SWAY_UNPLUGGED:-/finns/inte}" ]]; then f=utan; else f=.; fi; python3 -c 'import json,sys; v=json.loads(sys.argv[1]); print(json.dumps([o for o in v if sys.argv[2]=="." or o["name"]!="DP-2"]))' '[{"name":"HDMI-A-1","make":"Dell","model":"U2720Q","serial":"X1","modes":[{"width":3840,"height":2160,"refresh":59997},{"width":3840,"height":2160,"refresh":30000},{"width":1920,"height":1080,"refresh":60000}],"current_mode":{"width":3840,"height":2160,"refresh":30000}},{"name":"DP-2","make":"LG","model":"27GL","serial":"Y2","current_mode":{"width":2560,"height":1440}}]' "$f";;
   "-t get_tree -r") echo '{"type":"root","nodes":[{"type":"output","nodes":[{"type":"workspace","name":"woof-plats1","nodes":[{"pid":1}]},{"type":"workspace","name":"woof-plats2","nodes":[{"pid":2}]}]}]}';;
   *) echo '[{"success":true}]';;
 esac

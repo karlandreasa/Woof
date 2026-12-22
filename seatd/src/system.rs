@@ -3,6 +3,7 @@
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
+use std::path::Path;
 use std::process::Command;
 
 fn run(cmd: &str, args: &[&str]) -> Result<String> {
@@ -133,42 +134,55 @@ pub fn root_fs() -> (String, String) {
     (String::from("okänt"), String::new())
 }
 
-/// Startar eller stoppar dedup. Returnerar en statustext.
-pub fn apply_dedup(enabled: bool, hash_mb: u32) -> Result<String> {
+fn dedup_unit() -> Result<String> {
     let (fs, uuid) = root_fs();
-    if fs != "btrfs" || uuid.is_empty() {
-        return Ok(format!(
-            "inte möjligt: filsystemet är {fs} (dedup kräver btrfs, se README)"
-        ));
-    }
-    let unit = format!("beesd@{uuid}.service");
-    if enabled {
-        std::fs::create_dir_all("/etc/bees")?;
-        std::fs::write(
-            "/etc/bees/woof.conf",
-            format!("# Skapad av Woof\nUUID={uuid}\nDB_SIZE=$(({hash_mb}*1024*1024))\n"),
-        )?;
-        run("systemctl", &["enable", "--now", &unit])?;
-        // Ny storlek på hashtabellen kräver omstart av bees.
-        let _ = run("systemctl", &["try-restart", &unit]);
-    } else {
-        let _ = run("systemctl", &["disable", "--now", &unit]);
-    }
-    Ok(dedup_status())
+    anyhow::ensure!(
+        fs == "btrfs" && !uuid.is_empty(),
+        "inte möjligt: filsystemet är {fs} (dedup kräver btrfs, se README)"
+    );
+    Ok(format!("beesd@{uuid}.service"))
 }
 
-pub fn dedup_status() -> String {
-    let (fs, uuid) = root_fs();
-    if fs != "btrfs" {
-        return format!("av (filsystemet är {fs})");
+pub fn set_timezone(tz: &str) -> Result<()> {
+    let now = std::fs::read_link("/etc/localtime").unwrap_or_default();
+    if now.ends_with(Path::new("zoneinfo").join(tz)) {
+        return Ok(());
     }
-    match run(
-        "systemctl",
-        &["is-active", &format!("beesd@{uuid}.service")],
-    ) {
-        Ok(s) if s.trim() == "active" => "på (bees körs)".into(),
-        _ => "av".into(),
+    run("timedatectl", &["set-timezone", tz]).map(|_| ())
+}
+
+/// Skriver bees inställningar och stoppar det som körs. woof-seatd startar sedan bees med
+/// `run_dedup` när ingen använder datorn, aldrig vid systemstart. Returnerar en statustext.
+pub fn apply_dedup(enabled: bool, hash_mb: u32) -> Result<String> {
+    let unit = match dedup_unit() {
+        Ok(u) => u,
+        Err(e) => return Ok(e.to_string()),
+    };
+    let _ = run("systemctl", &["disable", "--now", &unit]);
+    if !enabled {
+        return Ok("av".into());
     }
+    std::fs::create_dir_all("/etc/bees")?;
+    std::fs::write(
+        "/etc/bees/woof.conf",
+        format!(
+            "# Skapad av Woof\nUUID={}\nDB_SIZE=$(({hash_mb}*1024*1024))\n",
+            root_fs().1
+        ),
+    )?;
+    Ok(DEDUP_WAITS.into())
+}
+
+const DEDUP_WAITS: &str = "på (väntar tills ingen använder datorn)";
+
+/// Startar eller pausar dedup. Returnerar en statustext.
+pub fn run_dedup(on: bool) -> Result<String> {
+    let unit = match dedup_unit() {
+        Ok(u) => u,
+        Err(e) => return Ok(e.to_string()),
+    };
+    run("systemctl", &[if on { "start" } else { "stop" }, &unit])?;
+    Ok(if on { "på (arbetar)" } else { DEDUP_WAITS }.into())
 }
 
 #[cfg(test)]

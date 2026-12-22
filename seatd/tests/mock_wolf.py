@@ -25,7 +25,7 @@ STEAM = {"title": "Steam", "id": "s1",
          "runner": dict(RUNNER, name="WolfSteam", image="ghcr.io/games-on-whales/steam:fedora",
                         env=["RUN_SWAY=true"])}
 MOON = [{"title": "Wolf UI", "id": "1", "runner": {"type": "docker", "image": "ghcr.io/games-on-whales/wolf-ui"}}]
-SESSIONS, LOBBIES = set(), {}
+SESSIONS, LOBBIES, APPS = set(), {}, {}
 
 def udp(port):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -56,7 +56,7 @@ def handle(c):
     line = head.split(b"\r\n")[0].decode()
     path = line.split()[1]
     j = json.loads(body) if body else {}
-    log("REQ", line, json.dumps(j)[:400])
+    log("REQ", line, json.dumps(j)[:400], j.get("runner_state_folder", "") and json.dumps(j["runner_state_folder"]))
     resp, code = {"success": True}, 200
     if path == "/api/v1/apps":
         resp["apps"] = MOON
@@ -70,11 +70,12 @@ def handle(c):
         resp["clients"] = clients()
     elif path == "/api/v1/sessions/add":
         assert "client_id" in j, "sessions/add utan client_id"
+        assert MOON, "sessions/add med tom Moonlight-lista (riktiga Wolf hänger sig)"
         resp["session_id"] = j["client_id"]
     elif path == "/api/v1/sessions/start":
         pipe = j["video_session"]["gst_pipeline"]
         assert "name=interpipesrc_{session_id}_video" in pipe, "interpipesrc saknar namn"
-        sp = re.search(r"socket-path=(\S+)", pipe).group(1)
+        sp = re.search(r"(?:socket-path|address)=(\S+)", pipe).group(1)
         def create():
             time.sleep(0.5)
             try:
@@ -86,7 +87,7 @@ def handle(c):
         threading.Thread(target=create, daemon=True).start()
         SESSIONS.add(j["session_id"])
     elif path == "/api/v1/sessions":
-        resp["sessions"] = [{"client_id": s} for s in SESSIONS]
+        resp["sessions"] = [{"client_id": s, "app_id": APPS.get(s)} for s in SESSIONS]
     elif path == "/api/v1/sessions/stop":
         SESSIONS.discard(j["session_id"])
     elif path == "/api/v1/sessions/input":
@@ -110,12 +111,21 @@ def handle(c):
         if lb and j["moonlight_session_id"] in lb["conn"]:
             lb["conn"].remove(j["moonlight_session_id"])
     elif path == "/api/v1/lobbies/stop":
-        LOBBIES.pop(j["lobby_id"], None)
-        log("LOBBY-STOP", j["lobby_id"])
+        lb = LOBBIES.get(j["lobby_id"])
+        if lb is None or lb["pin"] != j.get("pin"):
+            code, resp = 500, {"success": False, "error": "Invalid PIN"}
+        else:
+            LOBBIES.pop(j["lobby_id"])
+            log("LOBBY-STOP", j["lobby_id"])
     elif path == "/api/v1/pair/pending":
         resp["requests"] = [{"pair_secret": "abc", "client_ip": "192.168.1.50"}]
     elif path == "/api/v1/pair/client":
         log("PAIRED", json.dumps(j))
+    elif path.startswith("/mock/start/"):
+        # En Moonlight-klient startar appen med den titeln (utan att anslutas till någon lobby).
+        title = path.rsplit("/", 1)[1].replace("%20", " ")
+        APPS["777"] = next(a["id"] for a in MOON if a["title"] == title)
+        SESSIONS.add("777")
     elif path == "/mock/moonlight":
         lid = list(LOBBIES)[0]
         LOBBIES[lid]["conn"].append("999")

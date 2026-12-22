@@ -1,8 +1,0 @@
-# Byggs med apps/ som kontext: podman build -f apps/steam/Containerfile apps
-# Woofs Steam Big Picture: Games on Whales Steam + Alt+Tab, aktivitetshanterare och svenska.
-ARG BASE_IMAGE=ghcr.io/games-on-whales/steam:fedora
-FROM ${BASE_IMAGE}
-
-COPY install-languages.sh /tmp/install-languages.sh
-RUN bash /tmp/install-languages.sh xfce4-taskmanager && rm /tmp/install-languages.sh
-COPY steam/90-woof.conf /etc/sway/config.d/90-woof.conf

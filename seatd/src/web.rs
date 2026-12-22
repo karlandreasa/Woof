@@ -2,7 +2,9 @@
 //! Enkel HTTP, tänkt att nås via LAN eller Tailscale (inte direkt från internet).
 //! Inloggning: standard "admin" / "JesusRules!", ändras i webbgränssnittet.
 
-use crate::config::{DesktopConfig, PowerConfig, SeatConfig, StorageConfig, UpdateConfig};
+use crate::config::{
+    ClientConfig, DesktopConfig, PowerConfig, SeatConfig, StorageConfig, UpdateConfig,
+};
 use crate::daemon::{Shared, WebCommand};
 use anyhow::{Context, Result};
 use base64::Engine;
@@ -302,6 +304,19 @@ fn handle(
         ("POST", "/api/seat/local") => {
             let l: LocalRequest = serde_json::from_str(body)?;
             cmd(&mut s, WebCommand::SetLocal(l.name, l.on))
+        }
+        ("POST", "/api/clients") => {
+            let clients: Vec<ClientConfig> =
+                serde_json::from_str(body).context("ogiltiga klienter")?;
+            s.update_cfg(|c| {
+                c.clients = clients;
+                Ok(())
+            })?;
+            ok()
+        }
+        ("POST", "/api/seat/close") => {
+            let n: NameRequest = serde_json::from_str(body)?;
+            cmd(&mut s, WebCommand::CloseDesktop(n.name))
         }
         ("POST", "/api/seat/kick") => {
             let n: NameRequest = serde_json::from_str(body)?;

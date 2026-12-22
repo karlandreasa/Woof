@@ -19,6 +19,7 @@ command -v curl >/dev/null || { echo "curl saknas"; exit 1; }
 T="$(mktemp -d)"
 PORT=18091
 export MOCK_LOG="$T/wolf.log" FAKE_SWAY_LOG="$T/sway.log" FAKE_PODMAN_LOG="$T/podman.log" FAKE_PODMAN_DIR="$T/images"
+export FAKE_SWAY_UNPLUGGED="$T/urkopplad"
 export WOOF_STATE_DIR="$T/state" WOOF_RUN_DIR="$T/run" WOOF_SSH_DIR="$T/ssh"
 mkdir -p "$T/bin" "$T/state" "$T/run" "$T/sockets" "$T/images"
 cp "$HERE/fake-swaymsg" "$T/bin/swaymsg"
@@ -43,6 +44,8 @@ dedup = false
 [[seat]]
 name = "plats1"
 width = $1
+height = ${2:-1080}
+refresh = ${3:-60}
 default = true
 [[seat]]
 name = "plats2"
@@ -94,7 +97,28 @@ check "PIN skickas för plats2" 'grep -aq "Woof: plats2.*pin \[1, 2, 3, 4\]" "$M
 check "lokala sessioner ansluts till lobbyn" '[[ "$(grep -ac "lobbies/join" "$MOCK_LOG")" -ge 2 ]]'
 check "plats3 utan skärm körs bara via Moonlight" '[[ "$(seat_field plats3 status)" == *"bara Moonlight"* ]]'
 check "fasta klienter lagda i Wolfs config" 'grep -q woof-seat-plats3 "$T/wolfcfg.toml"'
-check "Woofs Moonlight-appar upplagda" 'state | grep -q "Steam Big Picture"'
+titles() { state | python3 -c "import json,sys; print(','.join(sorted(a['title'] for a in json.load(sys.stdin)['moonlight_apps'])))"; }
+check "Moonlight visar bara Woofs två val" '[[ "$(titles)" == "Skrivbord,Steam Big Picture" ]]'
+check "Desktop (xfce) göms i listan" '! state | grep -q "Desktop (xfce)"'
+post /api/clients '[{"id":"777","name":"TV","user":"plats3","app":""}]'
+curl -s --unix-socket "$T/wolf.sock" http://localhost/mock/start/Skrivbord >/dev/null
+sleep 9
+check "Moonlight öppnar skrivbordet för klientens användare" '[[ "$(grep -ac "lobbies/join.*\"777\"" "$MOCK_LOG")" == 1 && "$(seat_field plats3 moonlight)" == 1 ]]'
+post /api/seat/kick '{"name":"plats3"}'
+sleep 6
+
+echo "== Användare"
+post /api/clients '[{"id":"777","name":"TV","user":"anna","app":"Skrivbord"}]'
+curl -s --unix-socket "$T/wolf.sock" http://localhost/mock/start/Skrivbord >/dev/null
+sleep 10
+check "användare utan plats får ett eget skrivbord" 'grep -aq "lobbies/create.*woof-anna\"" "$MOCK_LOG" && [[ "$(seat_field moonlight-anna moonlight)" == 1 ]]'
+check "platsens hemmapp är platsens namn om ingen användare valts" 'grep -aq "lobbies/create.*woof-plats3\"" "$MOCK_LOG"'
+check "samma användare på två platser nekas" 'curl -s -u "$AUTH" -X POST -d "[{\"name\":\"a\",\"user\":\"x\"},{\"name\":\"b\",\"user\":\"x\"}]" "http://127.0.0.1:$PORT/api/seats" | grep -q "två platser"'
+post /api/seat/kick '{"name":"moonlight-anna"}'
+sleep 3
+post /api/seat/close '{"name":"moonlight-anna"}'
+sleep 4
+check "skrivbordet för Moonlight går att stänga" '! state | python3 -c "import json,sys; sys.exit(not any(s[\"user\"]==\"anna\" for s in json.load(sys.stdin)[\"seats\"]))"'
 
 echo "== Lokal visning av/på, Moonlight, parning"
 post /api/seat/local '{"name":"plats2","on":false}'
@@ -114,6 +138,17 @@ check "plats2 lokal på igen" '[[ "$(seat_field plats2 local_on)" == True ]]'
 post /api/pair '{"secret":"abc","pin":"1234"}'
 sleep 1
 check "parning skickas till Wolf" 'grep -aq "PAIRED.*1234" "$MOCK_LOG"'
+
+echo "== Skärm kopplas ur och in"
+# shellcheck disable=SC2034 # används i check-strängen nedan
+creates_before="$(grep -ac LOBBY-CREATE "$MOCK_LOG")"
+touch "$FAKE_SWAY_UNPLUGGED"
+sleep 13
+check "plats2 tappar sin skärm" '[[ "$(seat_field plats2 status)" == *"bara Moonlight"* ]]'
+rm "$FAKE_SWAY_UNPLUGGED"
+sleep 14
+check "plats2 visas igen på DP-2" '[[ "$(seat_field plats2 output)" == DP-2 && "$(seat_field plats2 status)" != *"bara Moonlight"* ]]'
+check "skrivbordet startades inte om" '[[ "$(grep -ac LOBBY-CREATE "$MOCK_LOG")" == "$creates_before" ]]'
 
 echo "== SSH"
 post /api/ssh '{"enabled":false,"keys":"ssh-ed25519 AAAATEST test@dator\nskräp"}'
@@ -144,6 +179,26 @@ write_config 2560
 run_seatd
 sleep 6
 check "plats1 får ny lobby i 2560" 'grep -a "LOBBY-CREATE" "$MOCK_LOG" | tail -n1 | grep -q "\"width\": 2560"'
+stop_seatd
+
+echo "== Automatisk upplösning följer skärmen"
+write_config 0 0 0
+run_seatd
+sleep 6
+check "plats1 får skärmens egen upplösning och högsta Hz" 'grep -a "LOBBY-CREATE" "$MOCK_LOG" | tail -n1 | grep "\"width\": 3840" | grep "\"height\": 2160" | grep -q "\"refresh_rate\": 60"'
+check "skärmen ställs in på samma läge" 'grep -q "output HDMI-A-1 mode 3840x2160@59.997Hz" "$FAKE_SWAY_LOG"'
+check "skärmens lägen syns i gränssnittet" 'state | grep -q "\"hz\": *30"'
+stop_seatd
+
+echo "== Borttagen PIN: det gamla skrivbordet stängs med sin gamla kod"
+grep -q 'pin = "1234"' "$T/seats.toml" || echo "  (ingen PIN i testkonfigurationen)"
+sed -i 's/pin = "1234"/pin = ""/' "$T/seats.toml"
+# shellcheck disable=SC2034 # används i check-strängen nedan
+stops_before="$(grep -ac LOBBY-STOP "$MOCK_LOG")"
+run_seatd
+sleep 11
+check "plats2:s gamla skrivbord stängdes" '[[ "$(grep -ac LOBBY-STOP "$MOCK_LOG")" == $((stops_before + 1)) ]]'
+check "valen i Moonlight är kvar" '[[ "$(titles)" == "Skrivbord,Steam Big Picture" ]]'
 stop_seatd
 
 echo

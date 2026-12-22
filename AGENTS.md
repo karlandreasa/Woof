@@ -11,8 +11,7 @@ Det här är Woof – Wolf but tamed (SERVAND.se). Läs i den här ordningen inn
 - **Språk:** svenska i kod, kommentarer, loggmeddelanden, webbgränssnitt och dokumentation.
 - **Fråga först:** när något är oklart, kom med förslag och fråga innan du ändrar kod.
   Lägg inte till egna funktioner utöver det som efterfrågats – föreslå dem i stället.
-- **Publicerat material:** krediteras SERVAND.se. Kontaktadress är support@servand.se
-  (aldrig en personlig adress).
+- **Publicerat material:** krediteras SERVAND.se. Inga personliga adresser.
 - **Arbetsloggen:** uppdatera `docs/ARBETSLOGG.md` i slutet av varje arbetsrunda: status,
   nästa steg, nya beslut och en rad i tabellen "Rundor".
 - **Var ärlig om vad som är testat.** Inget i Woof är provkört på riktig hårdvara förrän
@@ -34,7 +33,7 @@ Det här är Woof – Wolf but tamed (SERVAND.se). Läs i den här ordningen inn
 | `Containerfile`, `build_files/build.sh` | Systemavbildningen (bootc, Fedora/uBlue + Nvidia). |
 | `system_files/` | Filer som kopieras till `/` i avbildningen (tjänster, Quadlet för Wolf, Sway, konfiguration). |
 | `seatd/` | `woof-seatd` i Rust: platser, enheter, ljud, ström, uppdateringar, dedup, webbgränssnitt (`seatd/web/index.html`). |
-| `apps/` | Appavbildningarna `woof-xfce` och `woof-steam`. |
+| `apps/` | Avbildningarna `woof-xfce`, `woof-kde` (bygger på woof-xfce) och `woof-wolf` (Wolf med en rättning). |
 | `install-to-ssd.sh` | Installation till USB-SSD. |
 | `disk_config/` | qcow2- och ISO-bygge. |
 | `.github/workflows/` | Byggen: system, appar, snabbtest av seatd, diskavbildningar. |

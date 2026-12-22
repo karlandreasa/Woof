@@ -33,9 +33,9 @@ dedup_hash_mb = 512
 [[seat]]
 name = "plats1"
 output = "*"
-width = 1920
-height = 1080
-refresh = 60
+width = 0                 # 0 = automatiskt: skärmens egen upplösning ...
+height = 0
+refresh = 0               # ... och högsta Hz
 devices = []
 default = true
 local = true              # visa på skärmen vid start (annars bara via Moonlight)

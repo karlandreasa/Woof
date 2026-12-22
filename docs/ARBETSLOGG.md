@@ -6,7 +6,7 @@ någon annan. Den uppdateras efter varje arbetsrunda.
 **Fortsätta i en ny chatt:** "Läs `docs/ARBETSLOGG.md` och `README.md` i
 karlandreasa/Woof och fortsätt där vi slutade."
 
-Senast uppdaterad: 2026-12-21
+Senast uppdaterad: 2026-12-22
 
 ---
 
@@ -93,6 +93,146 @@ Senast uppdaterad: 2026-12-21
     testpaket bara som reserv. In i repot först när det fungerar och Andreas godkänt.
     Pusha med `[skip ci]` tills Andreas vill bygga systemavbildningen (som ändå byggs
     varje natt 10:05 UTC).
+- **Provat direkt på VM:en 2026-12-22 (ligger INTE i repot, försvinner vid omstart om inget annat sägs):**
+  - `GLYCIN_DISABLE_SANDBOX=i-know-the-risks` i `locale_env()`: XFCE startar utan krasch
+    (observerat några minuter).
+  - Lobbyn med `video_producer_buffer_caps = "video/x-raw(memory:DMABuf)"` och visarens
+    pipeline utan `videoconvert` (`interpipesrc … ! unixfdsink`). Fungerar på RTX 3060
+    (`AB24:0x0300000000606010`), visas direkt av `waylandsink` i Sway.
+  - **DMABuf flimrar, ersatt av CUDA:** gst-wayland-display har bara EN DMABuf-ruta
+    (`output_buffer`) som ritas om varje bild, pekaren sist, medan Sway läser den → pekaren
+    flimrar. På Nvidia används nu `video/x-raw(memory:CUDAMemory)` (pool av rutor):
+    `interpipesrc … ! cudaipcsink ipc-mode=mmap sync=false address=<socket>` i Wolf och
+    `cudaipcsrc ! queue ! cudadownload ! glimagesink sync=false` på värden. Uppmätt 120
+    bilder/s i 3440×1440 i ett fristående prov. Andreas: "nu tror jag det är löst".
+    AMD/Intel behöver en egen lösning (samma enda DMABuf-ruta).
+  - Wolf döljer alltid pekaren efter 5 s utan rörelse (hårdkodat i `comp/rendering.rs`).
+    Provat: `spawn_sender` skickar en tom musrörelse (0,0) var 3:e sekund, i upp till 3 min
+    efter senaste riktiga inmatning (sedan får pekaren döljas, så att skärmsläckaren kan märka
+    att ingen är där). Inte provat: skärmsläckaren, och spel som själva döljer pekaren.
+  - `interpipesrc` måste börja med `listen-to=woof_vantar_{session_id}` (en källa som inte
+    finns); annars kommer först bild i vanligt minne från sessionens egen compositor och
+    `unixfdsink` stannar ("Expecting buffers with FD memories").
+  - `sessions/add` med 320×180@10: sessionens egen, osynliga compositor kopierade annars
+    varje bildruta i full upplösning till vanligt minne (1072 MB/s över PCIe, nu ~1).
+  - `lobby_key` har fått `"caps"` (nu `"cuda"`) så att gamla lobbies inte återanvänds.
+  - 120 Hz: `refresh = 120` i `/etc/woof/seats.toml` (ligger kvar efter omstart, kopia i
+    `seats.toml.bak-60hz`) och `swaymsg output DP-3 mode 3440x1440@119.991Hz` (till omstart).
+    Uppmätt 120 bilder/s. Andreas: "mycket bättre".
+  - **Upplösning och Hz i webbgränssnittet:** listor med skärmens lägen (`modes` från Sway) och
+    *Automatiskt* (0 i `seats.toml`: skärmens första läge = egen upplösning, högsta Hz upp till
+    240). Woof ställer in skärmen på skrivbordets läge vid lokal visning. Varning innan
+    skrivbord startas om eller stängs. Saknas skärmen behåller ett körande skrivbord sin
+    storlek. Provat på VM:en: skärmen går från 60 till 120 Hz när woof-seatd startar.
+    22 enhetstester och 27 integrationskontroller gröna; sidan inte provad i webbläsare än.
+  - **Ljudet startade aldrig:** systemd 259 ger användaren `woof` sessionstypen `user-light`
+    (ingen användarhanterare). Rättat med `Environment=XDG_SESSION_CLASS=user` i
+    `woof-sway.service`, och `sway-session` startar PipeWire direkt. HDMI/DP-ljudet finns bara
+    när skärmen är tänd, så `start_local` tänder skärmen först och väntar in utgången (4 s).
+    Provat: strömmen kommer tillbaka till skärmen efter släckt/tänd. Hörbart ljud bekräftat.
+  - **AirPlay-högtalare som utgångar:** Fedoras `pipewire.conf.d/50-raop.conf` gjorde Sonos m.fl.
+    till standardutgång när skärmen släcktes. Automatiskt väljer aldrig `raop_*`. Filen är
+    borttagen på VM:en (till omstart); beslut om avbildningen återstår.
+  - XFCE-skärmlåset: `retro` har inget lösenord, så det går inte att låsa upp. Avstängt i
+    platsens hem (`xfce4-screensaver /lock/enabled=false`). Startmenyns ikon satt till
+    `org.xfce.panel.applicationsmenu` (GoW-avbildningen pekar på `xubuntu-logo` som saknas; den
+    pekar även på temat `ePapirus-Dark` som saknas).
+  - **Moonlight kraschade skrivbordet (09:02):** lokala sessionens `rtsp_fake_ip` var tom.
+    Moonlight-klientens ström kopplades då till skärmens session. Grafikminnet var fullt efteråt
+    (11,8 av 12,3 GB i Wolf). Rättat (`woof-<plats>`); med simulerad klient ligger minnet
+    still på ca 0,9 GB. Att minnet fylldes av just detta är troligt, inte bevisat.
+  - **Moonlight visar platserna:** ett val per plats (en plats: "Skrivbord", flera: platsnamnen)
+    öppnar samma skrivbord som skärmen; woof-seatd ansluter klienten till lobbyn. Platser med PIN
+    visas inte (Moonlight kan inte fråga). "Desktop (xfce)" göms i listorna. Eget skrivbord finns
+    som "+ Separat skrivbord". Provat med riktig Moonlight:
+    Andreas bekräftar samma skrivbord som på skärmen. Ljud hörs på båda ställena.
+  - **Wolf kraschade när skrivbordet startades om (08:57):** lokala visningen stängdes före
+    lobbyn (CUDA-kontexten rivs). Ny ordning: lobbyn först, vänta, sedan visningen. Stresstest:
+    2 krascher av 6 förut, 0 av 6 respektive 0 av 5 nu. Wolf varnar fortfarande
+    (`gst_object_unref: ref_count > 0`), så felet finns kvar i Wolfs videodel.
+    09:48:00 kraschade Wolf igen när platsen sparades. **Orsak:** `gst-wayland-display` 016b4fc
+    (i Wolf stable) släpper CUDA-kontexten en gång för mycket. Rättat uppströms i `72922fe`,
+    som inte finns i Wolf stable. Den rättningen ensam ovanpå 016b4fc, byggd i
+    `ghcr.io/games-on-whales/gstreamer:1.26.7`: 0 krascher på 10 rundor (även med gamla
+    stoppordningen) och inga varningar. **Egen Wolf-avbildning** (`apps/wolf`, `woof-wolf`):
+    Wolf stable låst till provad version, bara den filen utbytt. `wolf.container` pekar dit.
+    Byggd lokalt och kör på VM:en, inte publicerad. **Vid första publiceringen:** avbildningen
+    måste finnas och vara publik på ghcr.io innan systemavbildningen som pekar på den.
+    Tas bort när Wolf stable har rättningen.
+  - **Fallgropar i Wolf:** `sessions/add` hänger sig om Moonlight-listan är tom (Woof lägger dit
+    en tillfällig app). Processer som Wolf startar ärver dess portar och hindrar omstart efter
+    en krasch (platsappens kommando stänger dem). En lobby måste stoppas med sin gamla PIN,
+    annars ligger containern kvar och blockerar nätverksadressen.
+  - Startas skrivbordet om medan en Moonlight-klient är ansluten bryts klientens ström; den får
+    ansluta igen. Inte löst.
+  - `apps/xfce`: startikon, ikontema och avstängt skärmlås inbakat. Lagret provbyggt på VM:en,
+    inte publicerat.
+  - **Volym och tyst i panelen fungerade inte:** Wolf har en ljudserver för alla skrivbord och
+    panelen styr dess standardutgång. `woof-xfce` startar nu en egen PipeWire
+    (`apps/xfce/50-woof-ljud.sh`) med utgången "Skrivbordets ljud". Uppmätt: 50 % sänker, tyst
+    ger noll. Den egna servern lägger till ca 40 ms. Vägen
+    vidare till ljudkortet: se nästa punkt.
+  - **Ljudet gled efter (rättat):** Andreas märkte att AirPlay tappade takten. Ljudkortets klocka
+    går lite långsammare än datorns, och Wolfs lokala ljudväg (`interpipesrc` till `pulsesink`,
+    `sync=false`) köade överskottet: ca 15 ms i minuten utan tak. Nu spelar en liten
+    PipeWire-process per plats ljudet (`seatd/src/sound.rs`, `module-pulse-tunnel` från Wolfs
+    mixer), som jämkar mjukt. Planar ut på ca 40 ms, hela vägen ca 85 ms. Ca 1 % av en kärna.
+    Provat och förkastat: `sync=true` med `slave-method=resample` (tyst eller hackigt) och
+    PulseAudios `module-loopback` (hackigt).
+  - **Mikrofon per plats:** val i webbgränssnittet (`microphone` i `seats.toml`), "Ingen" från
+    början. `seatd/src/mic.rs` skickar ljudet till skrivbordets "Mikrofon" genom ett rör i
+    platsens ljudmapp; skrivbordet når aldrig värdens mikrofoner själv. Provat med
+    låtsasmikrofon: ljudet kommer fram (ca 240 ms), stoppar vid urkoppling, tyst utan val.
+    Inte provat med riktig mikrofon. Kräver appen Skrivbord.
+  - **AirPlay 2 per plats** (`seatd/src/airplay.rs`, `airplay = true`, kryssruta i
+    webbgränssnittet, av som standard): shairport-sync i platsens nätverk, ljudet till
+    skrivbordets mixer som "AirPlay". Syns på nätverket som "plats1". Andreas har provat
+    uppspelning: fungerar. Mottagaren spelar 80 ms tidigare för att väga upp vägen till
+    ljudkortet (`OUTPUT_DELAY_MS`; Andreas: riktiga ljudkort går före Moonlight). Med 100 ms och
+    den gamla ljudvägen bekräftade Andreas takten från start; 80 ms är inte kontrollerat med örat. Fast id från platsens MAC.
+    Wifi (NAT) stöds inte än.
+  - **Varje start av ett skrivbord tog en ny DHCP-adress i 24 h:** netavark skickar containerns
+    id som Client-ID, så fast MAC hjälpte inte. Efter ca 25 starter svarade routern inte
+    (troligen slut på adresser; fungerade igen efter omstart av routern). Rättat i
+    `seatd/src/seatnet.rs`: en pod per plats (`woof-nat-<plats>`) håller nätverket med fast id
+    och MAC. Skrivbordet ansluts med `ns:/proc/<pid>/ns/net` (`container:<id>` nekas av Podman
+    när poden inte omfattar skrivbordet). Provat: samma adress efter två omstarter av
+    skrivbordet och en av Wolf. Omstart av hela datorn inte provad. Svarar routern inte används
+    datorns adress (inte provat). Podden och AirPlay startas via Podmans systemtjänst: startade
+    direkt från woof-seatd dog de med tjänsten och skrivbordet tappade nätet. Appar utan plats (separat skrivbord, Steam) delar datorns adress.
+  - **Utseende** (`apps/xfce/skrivbord`): Linux Mints mörka tema (Mint-Y-Dark), en rad nere med
+    startmeny och programikoner, bakgrunden `xfce-leaves`. Ersätter Games on Whales tema, som
+    tvingades på alla program med `GTK_THEME` så att GNOME-program (Software) helt saknade
+    utseende. XFCE:s rena standard provades och valdes bort av Andreas. Fönstereffekterna är av:
+    xfwm4 kraschar med dem. Platser som redan har `~/.config/xfce4` behåller den; på VM:en är de
+    gamla undanflyttade (`xfce4.gow-2026-12-22`, `xfce4.standard-2026-12-22`).
+  - **Flatpak fungerade inte:** Software försökte installera för hela systemet (nekas, och hade
+    försvunnit vid omstart), `bwrap` var setuid (stöds inte längre) och Podman skrivskyddar
+    `/proc`. Nu installeras program i platsens hemmapp (`90-woof.gschema.override`,
+    `40-woof-flatpak.sh`). Provat: Flatpaks grundmiljö installeras och startar, Steams sida i
+    Software ser rätt ut. Själva Steam är inte installerat. **Kvar:** `/dev/fuse` saknas i
+    skrivborden, så filväljaren i Flatpak-program når inte alla filer.
+  - **Kvar:** `woof-steam` har samma Fedora-version av `bwrap`; Steam-spel är inte provade.
+    En ny plats startar om Wolf, och då stängs alla skrivbord. Platstabellen i
+    webbgränssnittet är bredare än sin ruta.
+  - **Skärmar in/ur:** woof-seatd märker det inom ca 10 s och startar, flyttar eller pausar den
+    lokala visningen. Skrivbordet lever vidare i samma storlek. Provat med låtsasskärm i Sway,
+    inte med riktig kabel.
+  - **Värdnamn:** `DEFAULT_HOSTNAME="woof"` i `/usr/lib/os-release` (`build.sh`). Eget namn med
+    `hostnamectl` går före.
+  - Kontroller: 25 enhetstester, clippy och 34 integrationskontroller gröna.
+  - Moonlight-upplösning: Wolf ändrar inte storlek på en lobby som körs. Plan: plats med skärm
+    behåller skärmens läge (bilden skalas), plats utan skärm följer första klienten. Inte
+    påbörjat.
+  - Alla ändringar finns som patch utanför repot: `~/Projekt/woof-prov-2026-12-22.patch`.
+  - **Fallgrop:** `run-integration.sh` tar över datorns riktiga tangentbord (EVIOCGRAB) om den
+    körs med åtkomst till `/dev/input`. Kör den i en container utan `/dev/input`.
+  - bees pausad (`systemctl mask --runtime`).
+  - CPU (100 % = en kärna): Wolf 54–66 → 17 %, Sway 31 → 12 % (60 Hz); 5 % och 12 % i 120 Hz.
+  - **Kvar att prova/lösa:** Moonlight mot en CUDA-lobby (`WOLF_USE_ZERO_COPY=FALSE` gäller
+    fortfarande kodningen), reservväg när skärm och rendering sitter på olika kort, skärm in/ur, bredder som
+    inte går jämnt ut (GStreamer 1.26 i Wolf och 1.28 på värden: `GstVideoMeta` kan inte
+    läsas), inmatning och ljud.
 - **Inte testat på hårdvara:** lokala skrivbord, Moonlight, ljud, handkontroller, nätverket
   (macvlan/shim/DHCP), ström, uppdateringar, dedup, testpaketet.
 - Webbgränssnitt: port 8090, standardinloggning `admin` / `JesusRules!` (ändras i GUI).
@@ -103,6 +243,45 @@ Senast uppdaterad: 2026-12-21
   `/run/woof`.
 - **Wolfs API:** egenheter och fält som Woof bygger på finns i `docs/WOLF-API.md`.
 - **För AI-assistenter:** `AGENTS.md` beskriver arbetssätt, struktur och hur man testar.
+
+### Steam, KDE och företräde (2026-12-22, provat på VM:en)
+
+- **Steam ligger i skrivbordsavbildningen** (RPM Fusion). Big Picture är inte längre en egen
+  avbildning: `woof-bigpicture` öppnar det ovanpå skrivbordet, så att spel med extra fönster
+  fungerar. Eget val i Moonlight per plats ("<plats> – Big Picture") och en kryssruta per plats
+  (vid start). `woof-steam` är borttagen. Provat till inloggningsrutan, inget spel startat så.
+  Steam från Flatpak har en egen mapp: spel därifrån syns inte i det inbyggda.
+- **KDE Plasma** (`apps/kde`, `woof-kde`, appen "Skrivbord KDE" per plats). Bygger på woof-xfce.
+  KWin körs som Wayland i Wolfs Wayland, Xwayland bara för X11-program (Steam, spel). Två hinder:
+  `kwin_wayland` har `cap_sys_nice`, som stoppar start i containern (tas bort i bygget), och
+  `kwin_wayland_wrapper` kan inte skapa sin socket i Wolfs körmapp (KDE får `…/kde`).
+  Bakgrundsbild från början: Path (ur plasma-workspace-wallpapers).
+- **Den som spelar går före** (`priority.rs`): minst 15 % av grafikkortet (inte Xwayland) ger
+  vikt 1000 mot 100 för processor och disk, i 60 s. Prov med 10 tunga processer på två platser:
+  626 % mot 96 % processor. Bara Nvidia (nvidia-smi).
+- **Dedup** startas av woof-seatd först efter 10 minuter utan aktivitet och utan spel, annars
+  stoppad. Att den faktiskt startar vid tomgång är inte provat.
+- Compositor-fliken är dold och inställningen låst. Nätverkssymbolen är borta, "Min IP-adress"
+  finns i startmenyn. Ljudservern i skrivbordet väntar nu in wireplumber (gav ibland Wolfs ljud).
+- Rättat: nattuppdateringen hämtade inte platsernas skrivbord, eftersom Moonlight-valen inte
+  längre har någon egen avbildning.
+- Mätt under spel i 3440x1440@120: grafikkortet 100 %, spelet ca 76 %, bildvägen (Wolf +
+  visningen) ca 15 %.
+
+- **Användare** per plats (`user`) och per Moonlight-klient (`[[client]]`). Tomt = platsens namn,
+  så gamla hemmappar gäller. Samma användare på en plats och i Moonlight = samma skrivbord
+  (Andreas beslut); samma användare på två platser nekas. En användare utan plats får ett
+  skrivbord (`moonlight-<användare>`) när klienten ansluter, i klientens upplösning. Det ligger
+  kvar tills det stängs i webbgränssnittet. Moonlight visar nu "Skrivbord" och "Steam Big
+  Picture". Provat med simulerad klient mot riktiga Wolf (inspelad ström), inte med en riktig.
+- **Väntebilden måste ligga i CUDA-minne** (`BUFFER_CAPS`): med vanligt minne bröts strömmen
+  ("Internal data stream error") när Wolf bytte till ett skrivbord som redan kördes. 5 av 5 efteråt.
+- **Tidszon** i inställningarna (standard Europe/Stockholm), gäller datorn och nya skrivbord.
+- Byte av woof-seatd startar om visningen på skärmarna (några sekunder); skrivborden lever vidare.
+
+**Beställt härnäst:** hybriddatorer
+(Intel + Nvidia, AMD + Nvidia, valfri kombination) och datorer med bara Intel. Krav: bilden ska
+gå direkt mellan grafikkorten när det behövs, utan extra kopior i RAM.
 
 ## Nästa runda (beställt, inte påbörjat)
 
@@ -147,9 +326,6 @@ Sedan tidigare:
 3. **Val av kodningskort för Moonlight** (`WOLF_ENCODER_NODE`), t.ex. Intel QuickSync.
 4. **Visa VRAM/RAM-användning** och varna när det börjar bli fullt.
 5. Ev. välja Sways huvudkort (`WLR_DRM_DEVICES`) automatiskt efter var skärmarna sitter.
-6. **Ta bort support@servand.se** ur README och AGENTS.md (behövs inte av licensskäl –
-   Apache-2.0 kräver ingen kontaktadress). SERVAND.se står kvar som upphov. Lägg inte till
-   adressen i nya filer om den inte specifikt behövs av licensskäl.
 
 ## Idéer för senare (inte beställda)
 
@@ -157,8 +333,7 @@ Sedan tidigare:
 - Utökat skrivbord över flera skärmar för en plats (kräver ändringar i Wolf: flera
   utgångar i gst-wayland-display, en ström per utgång) – "fas 2".
 - Ta en skärm med kortkommando (t.ex. Super+Ctrl+siffra).
-- Webbkamera och mikrofon per plats, vibration i handkontroller.
-- Direkt dma-buf-väg mellan kort i stället för via minne (prestanda).
+- Webbkamera per plats, vibration i handkontroller.
 - Frysa oanvända platser (`podman pause`).
 
 ## Kända begränsningar
@@ -180,3 +355,6 @@ Se README → "Kända begränsningar".
 | 2026-12-21 | Provkörning: Secure Boot-miss rättad, knapprättelse, hämtning före skrivbord, SSH i webbgränssnittet. |
 | 2026-12-21 | Felsökning via SSH: Nvidia-enheter till Wolf, Wolfs konfigurationsmapp, woof-network med Podman 5 (testpaket). Första skrivbordet (Wolf UI, sedan XFCE) startar i Proxmox-VM:en. |
 | 2026-12-21 | Felsökning: XFCE kraschar (glycin/bwrap), laggig lokal bild (kopiering via minnet, bees). Plan för DMABuf-prov; paus till 2026-12-22. |
+| 2026-12-22 | Prov direkt på VM:en: glycin-rättelsen, bilden kvar på grafikkortet hela vägen (DMABuf, sedan CUDA), minimal sessionscompositor, 120 Hz, synlig pekare, val av upplösning/Hz i webbgränssnittet, platserna direkt i Moonlight, två Wolf-krascher, egen ljudserver och AirPlay per plats, DHCP-felet hittat. |
+| 2026-12-22 | Steam i skrivbordet med Big Picture ovanpå, KDE som val, företräde för den som spelar, dedup bara vid tomgång. |
+| 2026-12-22 | Användare per plats och Moonlight-klient, tidszon. Allt från dagens prov på VM:en inlagt i repot, byggen startade. |

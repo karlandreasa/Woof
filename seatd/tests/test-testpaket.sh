@@ -49,7 +49,7 @@ check "inga omstarter" '[[ ! -s "$T/calls" ]]'
 echo "== Ändrad Quadlet hamnar i /run"
 sed -i 's/^Image=.*/Image=example\/wolf:gammal/' "$R/etc/containers/systemd/wolf.container"
 run
-check "Quadlet i /run" 'grep -q "games-on-whales/wolf" "$R/run/containers/systemd/wolf.container"'
+check "Quadlet i /run" 'grep -q "karlandreasa/woof-wolf" "$R/run/containers/systemd/wolf.container"'
 check "/etc orört" 'grep -q "example/wolf:gammal" "$R/etc/containers/systemd/wolf.container"'
 check "daemon-reload" 'grep -q "daemon-reload" "$T/calls"'
 

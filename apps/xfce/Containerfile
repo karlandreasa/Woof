@@ -5,3 +5,43 @@ FROM ${BASE_IMAGE}
 
 COPY install-languages.sh /tmp/install-languages.sh
 RUN bash /tmp/install-languages.sh xfce4-taskmanager && rm /tmp/install-languages.sh
+
+# Steam, samma för skrivbordet och Big Picture (woof-bigpicture startar det ovanpå skrivbordet).
+# Från RPM Fusion, som i Games on Whales Steam-avbildning.
+COPY xfce/woof-bigpicture /usr/local/bin/woof-bigpicture
+RUN dnf5 install -y "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm" \
+    && dnf5 install -y steam && dnf5 clean all && chmod 755 /usr/local/bin/woof-bigpicture
+
+# Woofs utseende i stället för Games on Whales: Linux Mints mörka tema (Mint-Y), en rad nere med
+# startmeny och programikoner. Inget skärmlås: användaren i containern har inget lösenord.
+# GTK_THEME tas bort: den gör att GNOME-program (t.ex. Software) helt saknar utseende.
+RUN dnf5 install -y --setopt=install_weak_deps=False mint-themes-gtk3 mint-themes-gtk4 && dnf5 clean all
+RUN rm -rf /opt/gow/xfce4 && sed -i '/export GTK_THEME=/d' /opt/gow/launch-comp.sh \
+    && ! grep -q GTK_THEME /opt/gow/launch-comp.sh && test -s /usr/share/themes/Mint-Y-Dark/gtk-3.0/gtk.css
+COPY xfce/skrivbord /opt/gow/xfce4
+# Nätverket sköts av Woof: symbolen i fältet gör ingen nytta. IP-adressen visas från startmenyn.
+COPY xfce/woof-ip /usr/local/bin/woof-ip
+COPY xfce/woof-ip.desktop /usr/share/applications/woof-ip.desktop
+RUN chmod 755 /usr/local/bin/woof-ip && rm -f /etc/xdg/autostart/nm-applet.desktop
+
+# Fönstereffekter går varken att slå på eller se i inställningarna (de kraschar xfwm4).
+COPY xfce/xfwm4-last.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
+COPY xfce/dolj-compositor.py /tmp/dolj-compositor.py
+RUN python3 /tmp/dolj-compositor.py && rm /tmp/dolj-compositor.py
+
+# Flatpak: program installeras per användare, i platsens hemmapp. Systemets Flatpak-mapp ligger
+# i containern och försvinner när skrivbordet startas om. bwrap får inte längre vara setuid,
+# och behöver ett helt /proc (se 40-woof-flatpak.sh).
+COPY xfce/90-woof.gschema.override /usr/share/glib-2.0/schemas/90-woof.gschema.override
+COPY xfce/40-woof-flatpak.sh /etc/cont-init.d/40-woof-flatpak.sh
+RUN glib-compile-schemas --strict /usr/share/glib-2.0/schemas \
+    && chmod u-s /usr/bin/bwrap && chmod 755 /etc/cont-init.d/40-woof-flatpak.sh \
+    && flatpak remote-delete --system --force flathub
+
+# Egen ljudserver i skrivbordet, så att volymkontrollen styr platsens ljud (se skriptet).
+# 50-raop.conf letar AirPlay-högtalare, som annars dyker upp som utgångar.
+COPY xfce/50-woof-ljud.sh /opt/gow/startup.d/50-woof-ljud.sh
+COPY xfce/50-woof-ljud.conf /etc/wireplumber/wireplumber.conf.d/50-woof-ljud.conf
+COPY xfce/50-woof-pulse.conf /etc/pipewire/pipewire-pulse.conf.d/50-woof-pulse.conf
+RUN rm -f /usr/share/pipewire/pipewire.conf.d/50-raop.conf /etc/pipewire/pipewire.conf.d/50-raop.conf \
+    && bash -n /opt/gow/startup.d/50-woof-ljud.sh

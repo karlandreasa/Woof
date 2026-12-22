@@ -15,7 +15,7 @@ pub struct Sink {
     pub description: String,
 }
 
-fn pactl(args: &[&str]) -> Result<String> {
+pub fn pactl(args: &[&str]) -> Result<String> {
     let out = Command::new("pactl")
         .env("PULSE_SERVER", PULSE_SERVER)
         .args(args)
@@ -36,7 +36,19 @@ pub fn available() -> bool {
 }
 
 pub fn sinks() -> Result<Vec<Sink>> {
-    let v: Value = serde_json::from_str(&pactl(&["-f", "json", "list", "sinks"])?)?;
+    list("sinks")
+}
+
+/// Mikrofoner och andra ingångar (inte utgångarnas egna "monitorer").
+pub fn sources() -> Result<Vec<Sink>> {
+    Ok(list("sources")?
+        .into_iter()
+        .filter(|s| !s.name.ends_with(".monitor"))
+        .collect())
+}
+
+fn list(kind: &str) -> Result<Vec<Sink>> {
+    let v: Value = serde_json::from_str(&pactl(&["-f", "json", "list", kind])?)?;
     Ok(v.as_array()
         .cloned()
         .unwrap_or_default()
@@ -104,7 +116,7 @@ pub fn pick_sink(
         .filter(|w| w.len() >= 4)
         .map(|w| w.to_lowercase())
         .collect();
-    if let Some(s) = sinks.iter().find(|s| {
+    if let Some(s) = sinks.iter().filter(|s| !is_network(&s.name)).find(|s| {
         let d = s.description.to_lowercase();
         words.iter().any(|w| d.contains(w.as_str()))
     }) {
@@ -113,11 +125,17 @@ pub fn pick_sink(
     fallback.map(str::to_string)
 }
 
+/// Högtalare i nätverket (AirPlay). Väljs aldrig automatiskt: de blir standardutgång när
+/// skärmens HDMI/DP-ljud försvinner, och då skulle platsen höras i ett annat rum.
+fn is_network(name: &str) -> bool {
+    name.starts_with("raop_")
+}
+
 pub fn default_sink() -> Option<String> {
     pactl(&["get-default-sink"])
         .ok()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !is_network(s))
 }
 
 #[cfg(test)]

@@ -15,4 +15,8 @@ if [[ -d /sys/module/nvidia ]]; then
     export WLR_NO_HARDWARE_CURSORS=1
 fi
 
+# Ljud: startas direkt i stället för vid första anslutningen, eftersom Woofs egen socket
+# (/run/woof/pulse/native) skapas av pipewire-pulse själv.
+systemctl --user start pipewire.service wireplumber.service pipewire-pulse.service || true
+
 exec sway --unsupported-gpu -c /usr/share/woof/sway.config

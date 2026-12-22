@@ -21,6 +21,25 @@ pub struct Config {
     pub storage: StorageConfig,
     #[serde(default, rename = "seat")]
     pub seats: Vec<SeatConfig>,
+    /// Vilken användare varje Moonlight-klient är.
+    #[serde(default, rename = "client", skip_serializing_if = "Vec::is_empty")]
+    pub clients: Vec<ClientConfig>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientConfig {
+    /// Klientens id i Wolf.
+    pub id: String,
+    /// Klientens namn i webbgränssnittet (frivilligt).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Användaren vars skrivbord klienten öppnar. Tom = admin-platsens (annars första platsens).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user: String,
+    /// Skrivbord för en användare som inte har någon fysisk plats. Tom = standard.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -70,6 +89,9 @@ pub struct DesktopConfig {
     /// Språk, t.ex. "sv_SE.UTF-8".
     #[serde(default = "default_language")]
     pub language: String,
+    /// Tidszon, t.ex. "Europe/Stockholm".
+    #[serde(default = "default_timezone")]
+    pub timezone: String,
     /// Sätt ljudkort med flera HDMI/DP-utgångar i "pro-audio"-läge, så att flera
     /// skärmar kan spela ljud samtidigt (behövs oftast med flera platser på samma grafikkort).
     #[serde(default)]
@@ -82,6 +104,7 @@ impl Default for DesktopConfig {
             keyboard: default_keyboard(),
             keyboard_variant: String::new(),
             language: default_language(),
+            timezone: default_timezone(),
             hdmi_pro_audio: false,
         }
     }
@@ -181,13 +204,18 @@ impl Default for StorageConfig {
 pub struct SeatConfig {
     /// Platsens namn, t.ex. "plats1". Bara bokstäver, siffror, - och _.
     pub name: String,
+    /// Användaren (hemmappen) på platsen. Tom = samma som platsens namn.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user: String,
     /// Skärmens namn i Sway (t.ex. "HDMI-A-1"), eller "*" för första lediga skärm.
     #[serde(default = "default_output")]
     pub output: String,
+    /// Skrivbordets upplösning. 0 = automatiskt (skärmens egen).
     #[serde(default = "default_width")]
     pub width: u32,
     #[serde(default = "default_height")]
     pub height: u32,
+    /// Hz. 0 = automatiskt (skärmens högsta för upplösningen).
     #[serde(default = "default_refresh")]
     pub refresh: u32,
     /// Wolf-app för just den här platsen (annars [wolf].app).
@@ -196,6 +224,9 @@ pub struct SeatConfig {
     /// Ljudutgång (PipeWire/Pulse-namn). Tom = automatiskt (skärmens HDMI/DP-ljud om möjligt).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub audio_sink: String,
+    /// Mikrofon (PipeWire/Pulse-namn). Tom = ingen, platsen kan då inte spela in något.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub microphone: String,
     /// Regler för vilka enheter som hör till platsen.
     #[serde(default)]
     pub devices: Vec<String>,
@@ -208,6 +239,12 @@ pub struct SeatConfig {
     /// PIN (siffror) som Moonlight-klienter måste ange för att hoppa in i platsen. Tom = ingen.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pin: String,
+    /// AirPlay 2-mottagare med platsens namn. Kräver kabelnätverk och appen "Skrivbord".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub airplay: bool,
+    /// Öppna Steam Big Picture ovanpå skrivbordet när det startar.
+    #[serde(default)]
+    pub big_picture: bool,
 }
 
 fn default_socket() -> String {
@@ -215,6 +252,9 @@ fn default_socket() -> String {
 }
 fn default_wolf_config() -> String {
     "/var/lib/woof/wolf/cfg/config.toml".into()
+}
+fn default_timezone() -> String {
+    "Europe/Stockholm".into()
 }
 fn default_app() -> String {
     "Skrivbord".into()
@@ -275,20 +315,42 @@ fn default_refresh() -> u32 {
     60
 }
 
+/// Platsnamn som börjar så här är Woofs egna: skrivbord för användare utan fysisk plats.
+pub const MOONLIGHT_SEAT: &str = "moonlight-";
+
+fn valid_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 32
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 impl SeatConfig {
+    pub fn user(&self) -> &str {
+        if self.user.is_empty() {
+            &self.name
+        } else {
+            &self.user
+        }
+    }
+
     pub fn new_default(name: &str) -> Self {
         Self {
             name: name.into(),
+            user: String::new(),
             output: default_output(),
-            width: default_width(),
-            height: default_height(),
-            refresh: default_refresh(),
+            width: 0,
+            height: 0,
+            refresh: 0,
             app: None,
             audio_sink: String::new(),
+            microphone: String::new(),
             devices: vec![],
             default: true,
             local: true,
             pin: String::new(),
+            airplay: false,
+            big_picture: false,
         }
     }
 }
@@ -323,13 +385,10 @@ impl Config {
 
     pub fn validate(&self) -> Result<()> {
         let mut names = std::collections::HashSet::new();
+        let mut users = std::collections::HashSet::new();
         for s in &self.seats {
             anyhow::ensure!(
-                !s.name.is_empty()
-                    && s.name.len() <= 32
-                    && s.name
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+                valid_name(&s.name) && !s.name.starts_with(MOONLIGHT_SEAT),
                 "ogiltigt platsnamn '{}' (bara a-z, 0-9, - och _)",
                 s.name
             );
@@ -339,9 +398,20 @@ impl Config {
                 s.name
             );
             anyhow::ensure!(
-                (320..=7680).contains(&s.width)
-                    && (200..=4320).contains(&s.height)
-                    && (24..=240).contains(&s.refresh),
+                valid_name(s.user()),
+                "ogiltigt användarnamn '{}' (bara a-z, 0-9, - och _)",
+                s.user
+            );
+            // Två platser kan inte dela hemmapp: Steam m.m. tål inte att köras från två håll.
+            anyhow::ensure!(
+                users.insert(s.user()),
+                "användaren '{}' är vald på två platser",
+                s.user()
+            );
+            anyhow::ensure!(
+                ((s.width, s.height) == (0, 0)
+                    || ((320..=7680).contains(&s.width) && (200..=4320).contains(&s.height)))
+                    && (s.refresh == 0 || (24..=240).contains(&s.refresh)),
                 "plats '{}': orimlig upplösning {}x{}@{}",
                 s.name,
                 s.width,
@@ -367,6 +437,22 @@ impl Config {
             s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || "_-.@,".contains(c))
         };
+        anyhow::ensure!(
+            self.clients
+                .iter()
+                .all(|c| c.user.is_empty() || valid_name(&c.user)),
+            "ogiltigt användarnamn för en Moonlight-klient (bara a-z, 0-9, - och _)"
+        );
+        anyhow::ensure!(
+            !self.desktop.timezone.contains("..")
+                && !self.desktop.timezone.starts_with('/')
+                && self
+                    .desktop
+                    .timezone
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_-+/".contains(c)),
+            "ogiltig tidszon"
+        );
         anyhow::ensure!(
             ok_token(&self.desktop.keyboard),
             "ogiltig tangentbordslayout"
@@ -395,6 +481,9 @@ impl Config {
             format!("XKB_DEFAULT_LAYOUT={}", d.keyboard),
             format!("LANG={}", d.language),
             format!("LC_ALL={}", d.language),
+            // Bildladdaren glycin (GTK) kör annars bwrap, som inte fungerar i containern:
+            // ikoner saknas och XFCE kraschar. Containern är sandlådan.
+            "GLYCIN_DISABLE_SANDBOX=i-know-the-risks".to_string(),
         ];
         if let Some(lang) = d.language.split(['.', '@']).next() {
             env.push(format!("LANGUAGE={lang}"));

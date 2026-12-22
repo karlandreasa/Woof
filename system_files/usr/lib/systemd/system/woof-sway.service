@@ -12,6 +12,9 @@ ConditionPathExists=/dev/tty1
 Type=simple
 User=woof
 PAMName=login
+# systemd ger annars systemanvändare en sessionstyp (user-light) utan användarhanterare,
+# och då startar inte PipeWire (ljudet).
+Environment=XDG_SESSION_CLASS=user
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes

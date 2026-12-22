@@ -1,0 +1,20 @@
+# Byggs med apps/ som kontext: podman build -f apps/kde/Containerfile apps
+# Woofs KDE-skrivbord. Bygger på woof-xfce och delar därför ljud, Flatpak, Steam och språk med
+# det (och diskplatsen). KWin körs som Wayland i Wolfs Wayland, utan Xwayland för skrivbordet.
+ARG BASE_IMAGE=ghcr.io/karlandreasa/woof-xfce:latest
+FROM ${BASE_IMAGE}
+
+RUN dnf5 install -y --setopt=install_weak_deps=False \
+        plasma-desktop plasma-workspace plasma-workspace-wallpapers kwin plasma-pa \
+        plasma-systemmonitor plasma-discover plasma-discover-flatpak plasma-integration \
+        xdg-desktop-portal-kde breeze-gtk kde-gtk-config konsole dolphin kate ark spectacle \
+        qt6-qtwayland xorg-x11-server-Xwayland \
+    && dnf5 clean all \
+    && setcap -r /usr/bin/kwin_wayland
+# (Behörigheten för realtidsprioritet finns inte i containern: med den kvar startar KWin inte.)
+COPY kde/launch-comp.sh /opt/gow/launch-comp.sh
+COPY kde/xdg /etc/xdg
+# Bakgrundsbild från början: Path, ur plasma-workspace-wallpapers. Går att byta som vanligt.
+RUN test -d /usr/share/wallpapers/Path \
+    && sed -i '/^\[Wallpaper\]/,/^\[/ s/^Image=.*/Image=Path/' /usr/share/plasma/look-and-feel/*/contents/defaults \
+    && grep -q '^Image=Path' /usr/share/plasma/look-and-feel/org.fedoraproject.fedora.desktop/contents/defaults

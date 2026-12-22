@@ -37,6 +37,10 @@ rm -f /etc/systemd/system/display-manager.service
 systemctl enable woof-sway.service
 systemctl set-default graphical.target
 
+### Värdnamn: "woof" om inget annat valts (hostnamectl set-hostname går före).
+sed -i 's/^DEFAULT_HOSTNAME=.*/DEFAULT_HOSTNAME="woof"/' /usr/lib/os-release
+grep -q '^DEFAULT_HOSTNAME="woof"' /usr/lib/os-release
+
 ### Tjänster
 systemctl enable podman.socket
 systemctl enable woof-prepare.service

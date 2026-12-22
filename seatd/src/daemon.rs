@@ -2,17 +2,22 @@
 //!
 //! Varje plats är en Wolf-lobby: skrivbordet körs i lobbyn och lever vidare oavsett vem
 //! som tittar. Den lokala skärmen är en egen Wolf-session som ansluts till lobbyn, och
-//! Moonlight-klienter kan ansluta till samma lobby (via Wolf UI). Lokal visning kan slås
+//! Moonlight-klienter ansluts till samma lobby. Lokal visning kan slås
 //! av och på medan skrivbordet fortsätter.
 //!
 //! Webbgränssnittet ändrar konfigurationen och skickar kommandon via `Shared`;
 //! huvudloopen anpassar sig.
 
+use crate::airplay;
 use crate::audio;
-use crate::config::{self, Config, SeatConfig};
+use crate::config::{self, Config, SeatConfig, MOONLIGHT_SEAT};
 use crate::input::{self, DeviceCtx, DeviceInfo, Hotkey, Outgoing, Rule};
+use crate::mic;
 use crate::packets;
-use crate::sway::Sway;
+use crate::priority;
+use crate::seatnet;
+use crate::sound;
+use crate::sway::{self, Sway};
 use crate::system;
 use crate::wolf::{self, WolfClient};
 use anyhow::{Context, Result};
@@ -21,11 +26,22 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const WOOF_IMAGE_PREFIX: &str = "ghcr.io/karlandreasa/woof-";
+/// Woofs egna appar, valbara för platserna.
+const DESKTOP_APP: &str = "Skrivbord";
+const KDE_APP: &str = "Skrivbord KDE";
+/// Så länge ska datorn ha varit oanvänd innan dedup får köras.
+const DEDUP_IDLE_MINUTES: u64 = 10;
+const STEAM_APP: &str = "Steam Big Picture";
+/// Skrivbord i Moonlight som inte hör till någon plats (läggs till för hand).
+const SEPARATE_DESKTOP: &str = "Separat skrivbord";
+/// Appar utan plats delar datorns adress: med egen adress skulle varje start ta en ny ur
+/// routern (se `seatnet`).
+const SEPARATE_NETWORK: &str = "podman";
 /// Testpaketet (skriptet bäddas in så att det fungerar även på system som saknar filen).
 const TESTPAKET_SCRIPT: &str = include_str!("../../system_files/usr/libexec/woof/testpaket");
 /// Woof-version (commit) som binären byggdes från; sätts av GitHub Actions.
@@ -67,6 +83,8 @@ fn wolf_env() -> PathBuf {
 /// Kommandon från webbgränssnittet.
 pub enum WebCommand {
     RestartSeat(String),
+    /// Stänger ett skrivbord som startats för Moonlight.
+    CloseDesktop(String),
     SetLocal(String, bool),
     KickMoonlight(String),
     RestartWolf,
@@ -128,6 +146,8 @@ struct SeatRt {
     video_socket: String,
     lobby_id: Option<String>,
     lobby_key: String,
+    /// Ljudutgången som valdes när den lokala visningen startade.
+    sink: Option<String>,
     session: Arc<Mutex<Option<String>>>,
     tx: Sender<Outgoing>,
     pad_mask: Arc<AtomicU16>,
@@ -166,9 +186,25 @@ pub struct Daemon {
     stop: Arc<AtomicBool>,
     messages: Vec<String>,
     sinks: Vec<audio::Sink>,
-    outputs: Vec<(String, String)>,
+    sources: Vec<audio::Sink>,
+    /// Mikrofoner som skickas till skrivborden, per plats.
+    mics: HashMap<String, mic::Feed>,
+    priority: priority::Priority,
+    /// Skrivbordens ljud till ljudkorten, per plats.
+    sounds: HashMap<String, sound::Feed>,
+    /// När varje Moonlight-session först syntes (se `join_moonlight`).
+    ml_seen: HashMap<String, Instant>,
+    /// Skärmar som skiljer sig från `outputs`, sedda en gång (se `check_outputs`).
+    outputs_seen: Option<Vec<String>>,
+    /// Igångsatta AirPlay-mottagare per plats.
+    airplay: HashMap<String, airplay::Receiver>,
+    outputs: Vec<sway::Output>,
     updates: Arc<Mutex<UpdateState>>,
     dedup_status: String,
+    /// Skrivbord för användare utan fysisk plats. Startas när en Moonlight-klient vill ha dem.
+    moonlight_seats: Vec<SeatConfig>,
+    /// Om bees ska köras just nu. None = inte bestämt sedan start eller ändrad inställning.
+    dedup_running: Option<bool>,
     /// Senaste aktivitet totalt (ms), inkl. Moonlight och uppvaknande.
     last_any_activity_ms: u64,
     /// Skrivbordsavbildningar som hämtas i bakgrunden: avbildning → None (pågår) eller
@@ -189,6 +225,34 @@ enum LobbyStart {
 
 pub fn network_mode() -> String {
     read_env(&network_env(), "WOOF_NETWORK").unwrap_or_else(|| "podman".into())
+}
+
+/// Öppnar Steam Big Picture ovanpå platsens skrivbord. Sköts i bakgrunden: skrivbordet kan
+/// behöva en stund på sig att starta (woof-bigpicture i avbildningen väntar på det).
+fn open_big_picture(seat: &str, lobby: &str) {
+    let container = format!("WoofSeat-{seat}_{lobby}");
+    std::thread::spawn(move || {
+        for _ in 0..30 {
+            let o = Command::new("podman")
+                .args(["exec", "-u", "1000", &container, "woof-bigpicture"])
+                .output();
+            match o {
+                Ok(o) if o.status.success() => {
+                    log::info!("{container}: öppnar Steam Big Picture");
+                    return;
+                }
+                Ok(o) if o.status.code() == Some(125) => {}
+                Ok(o) => {
+                    let e = String::from_utf8_lossy(&o.stderr);
+                    log::warn!("{container}: Big Picture: {}", e.trim());
+                    return;
+                }
+                Err(e) => return log::warn!("{container}: Big Picture: {e}"),
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        log::warn!("{container}: Big Picture: skrivbordet startade aldrig");
+    });
 }
 
 fn read_env(file: &Path, key: &str) -> Option<String> {
@@ -239,9 +303,18 @@ impl Daemon {
             stop,
             messages: vec![],
             sinks: vec![],
+            sources: vec![],
+            mics: HashMap::new(),
+            sounds: HashMap::new(),
+            priority: priority::Priority::default(),
+            ml_seen: HashMap::new(),
+            airplay: HashMap::new(),
+            outputs_seen: None,
             outputs: vec![],
             updates: Arc::new(Mutex::new(UpdateState::default())),
             dedup_status: String::new(),
+            moonlight_seats: vec![],
+            dedup_running: None,
             last_any_activity_ms: input::now_ms(),
             pulls: Arc::new(Mutex::new(HashMap::new())),
         })
@@ -270,6 +343,8 @@ impl Daemon {
             let _ = audio::set_hdmi_pro_audio(self.cfg.desktop.hdmi_pro_audio);
         }
         self.apply_dedup();
+        self.apply_timezone();
+        self.restore_moonlight_seats();
         {
             let u = self.updates.clone();
             std::thread::spawn(move || {
@@ -277,10 +352,11 @@ impl Daemon {
                 u.lock().unwrap().version = v;
             });
         }
-        self.reconcile_seats();
+        self.reconcile_seats(false);
 
         let mut last_slow = Instant::now() - Duration::from_secs(10);
         let mut last_session_check = Instant::now();
+        let mut last_join = Instant::now();
         let mut last_minute = Instant::now();
         while !self.stop.load(Ordering::SeqCst) {
             while let Ok(hk) = self.hotkey_rx.try_recv() {
@@ -294,6 +370,10 @@ impl Daemon {
             }
 
             self.power_tick_fast();
+            if last_join.elapsed() >= Duration::from_secs(1) {
+                last_join = Instant::now();
+                self.join_moonlight();
+            }
             if last_slow.elapsed() >= Duration::from_secs(2) {
                 last_slow = Instant::now();
                 self.scan_devices();
@@ -301,7 +381,20 @@ impl Daemon {
                 if check {
                     last_session_check = Instant::now();
                 }
+                if check {
+                    self.check_outputs();
+                }
                 self.supervise_seats(check);
+                if check {
+                    self.supervise_airplay();
+                    self.supervise_mics();
+                    self.supervise_sound();
+                    self.supervise_priority();
+                    self.supervise_dedup();
+                    if let Err(e) = self.publish_seat_apps() {
+                        log::warn!("Moonlight-listan: {e:#}");
+                    }
+                }
                 self.publish_view();
             }
             if last_minute.elapsed() >= Duration::from_secs(60) {
@@ -317,6 +410,11 @@ impl Daemon {
         );
         for d in self.devices.values() {
             d.stop.store(true, Ordering::SeqCst);
+        }
+        self.mics.clear();
+        self.sounds.clear();
+        for seat in self.airplay.keys() {
+            airplay::stop(seat);
         }
         for i in 0..self.seats.len() {
             self.stop_local(i);
@@ -362,72 +460,455 @@ impl Daemon {
 
     // --- Moonlight-appar ------------------------------------------------------
 
-    /// Första gången: lägg upp "Skrivbord" (XFCE) och "Steam Big Picture" med Woofs avbildningar.
+    /// Första gången: ta bort Wolfs egna appar, så att Moonlight bara visar platserna
+    /// (se `publish_seat_apps`). Annat läggs till i webbgränssnittet.
     fn ensure_moonlight_apps(&mut self) -> Result<()> {
-        if apps_marker().exists() {
-            return Ok(());
+        let first = !apps_marker().exists();
+        for app in self.wolf.moonlight_apps()? {
+            let title = app["title"].as_str().unwrap_or("");
+            // Tidigare versioners "Skrivbord" var ett eget skrivbord, inte platsens.
+            let old = title == DESKTOP_APP && !wolf::is_desktop_app(&app);
+            if old || (first && ["Wolf UI", "Test ball"].contains(&title)) {
+                self.wolf
+                    .delete_app(app["id"].as_str().unwrap_or_default())?;
+            }
         }
-        for kind in ["desktop", "steam"] {
-            self.add_woof_app(kind)?;
+        if first {
+            std::fs::write(apps_marker(), "")?;
         }
-        std::fs::write(apps_marker(), "")?;
         Ok(())
     }
 
-    fn add_woof_app(&mut self, kind: &str) -> Result<()> {
-        let (src_title, title, id, image, name) = match kind {
-            "desktop" => (
-                "Desktop (xfce)",
-                "Skrivbord",
-                "woof-skrivbord",
-                "xfce",
-                "WoofDesktop",
-            ),
-            "steam" => (
-                "Steam",
-                "Steam Big Picture",
-                "woof-steam",
-                "steam",
-                "WoofSteam",
-            ),
-            other => {
-                // En app från Wolfs katalog (andra profiler) kopieras som den är.
-                let app = self
-                    .wolf
-                    .find_app(other)?
-                    .with_context(|| format!("hittar ingen app '{other}'"))?;
-                self.wolf.add_app(&app)?;
-                self.note(format!("Moonlight: lade till '{other}'"));
-                return Ok(());
-            }
+    /// Woofs egna appar, som bygger på motsvarande app i Wolfs katalog.
+    fn woof_app(&self, title: &str) -> Result<Option<Value>> {
+        let (src_title, image, name) = match title {
+            DESKTOP_APP => ("Desktop (xfce)", "xfce", "WoofDesktop"),
+            KDE_APP => ("Desktop (xfce)", "kde", "WoofDesktopKde"),
+            // Äldre inställningar: Big Picture är nu skrivbordet med Steam ovanpå.
+            STEAM_APP => ("Desktop (xfce)", "xfce", "WoofDesktop"),
+            _ => return Ok(None),
         };
-        if self.wolf.moonlight_apps()?.iter().any(|a| a["id"] == id) {
-            return Ok(());
-        }
         let mut app = self
             .wolf
             .find_app(src_title)?
             .with_context(|| format!("hittar inte '{src_title}' i Wolfs appar"))?;
         app["title"] = json!(title);
-        app["id"] = json!(id);
+        app["id"] = json!(wolf::app_id(image));
         app["runner"]["image"] = json!(format!("{WOOF_IMAGE_PREFIX}{image}:latest"));
         app["runner"]["name"] = json!(name);
-        self.customize_runner(&mut app["runner"], None)?;
+        Ok(Some(app))
+    }
+
+    /// Lägger upp en app i Moonlight som startar för sig, skild från platserna.
+    fn add_woof_app(&mut self, kind: &str) -> Result<()> {
+        let title = match kind {
+            "desktop" => SEPARATE_DESKTOP,
+            other => other,
+        };
+        if self
+            .wolf
+            .moonlight_apps()?
+            .iter()
+            .any(|a| a["title"] == title)
+        {
+            return Ok(());
+        }
+        let source = if kind == "desktop" {
+            DESKTOP_APP
+        } else {
+            title
+        };
+        let app = match self.woof_app(source)? {
+            Some(mut app) => {
+                app["title"] = json!(title);
+                self.customize_runner(&mut app["runner"], SEPARATE_NETWORK)?;
+                app
+            }
+            // En app från Wolfs katalog (andra profiler) kopieras som den är.
+            None => self
+                .wolf
+                .find_app(title)?
+                .with_context(|| format!("hittar ingen app '{title}'"))?,
+        };
         self.wolf.add_app(&app)?;
         self.note(format!("Moonlight: lade till '{title}'"));
         Ok(())
     }
 
+    /// Ett val i Moonlight per plats, som öppnar samma skrivbord som på platsens skärm.
+    /// Bilden och ljudet hämtas direkt från platsens lobby; `join_moonlight` kopplar in
+    /// inmatningen. Platser med PIN visas inte: Moonlight kan inte fråga efter koden.
+    fn publish_seat_apps(&mut self) -> Result<()> {
+        let existing: Vec<Value> = self
+            .wolf
+            .moonlight_apps()?
+            .into_iter()
+            .filter(wolf::is_desktop_app)
+            .collect();
+        let template = self
+            .wolf
+            .find_app("Desktop (xfce)")?
+            .context("hittar inte 'Desktop (xfce)' i Wolfs appar")?;
+        let wanted = [
+            wolf::desktop_app(&template, DESKTOP_APP, false),
+            wolf::desktop_app(&template, STEAM_APP, true),
+        ];
+        let key = |a: &Value| {
+            (
+                a["id"].clone(),
+                a["title"].clone(),
+                a["h264_gst_pipeline"].clone(),
+                a["video_producer_buffer_caps"].clone(),
+            )
+        };
+        for old in &existing {
+            if !wanted.iter().any(|w| key(w) == key(old)) {
+                self.wolf
+                    .delete_app(old["id"].as_str().unwrap_or_default())?;
+            }
+        }
+        for new in &wanted {
+            if !existing.iter().any(|o| key(o) == key(new)) {
+                self.wolf.add_app(new)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Är platsens skrivbord ett av Woofs egna? De har Steam.
+    fn has_steam(&self, sc: &SeatConfig) -> bool {
+        let app = sc.app.as_deref().unwrap_or(&self.cfg.wolf.app);
+        [DESKTOP_APP, KDE_APP, STEAM_APP].contains(&app)
+    }
+
+    /// Skärmar som kopplats in eller ur: starta, flytta eller pausa den lokala visningen.
+    /// Ändringen ska synas två gånger i rad (5 s emellan), så att en skärm som bara byter
+    /// läge eller vaknar inte räknas.
+    fn check_outputs(&mut self) {
+        // En skärm som Woof själv släckt kan försvinna helt. Den ska vara kvar på sin plats,
+        // annars kan rörelse på musen inte tända den igen.
+        if self
+            .seats
+            .iter()
+            .any(|s| s.output.is_some() && !s.screen_on)
+        {
+            self.outputs_seen = None;
+            return;
+        }
+        let Ok(now) = self.sway.outputs() else {
+            return;
+        };
+        let ids = |o: &[sway::Output]| o.iter().map(sway::Output::id).collect::<Vec<_>>();
+        let (new, old) = (ids(&now), ids(&self.outputs));
+        if new == old {
+            self.outputs_seen = None;
+        } else if self.outputs_seen.as_ref() == Some(&new) {
+            self.outputs_seen = None;
+            for o in new.iter().filter(|o| !old.contains(o)) {
+                self.note(format!("skärm inkopplad: {o}"));
+            }
+            for o in old.iter().filter(|o| !new.contains(o)) {
+                self.note(format!("skärm urkopplad: {o}"));
+            }
+            self.reconcile_seats(true);
+        } else {
+            self.outputs_seen = Some(new);
+        }
+    }
+
+    /// Den som spelar får större del av processor och disk än de andra platserna.
+    fn supervise_priority(&mut self) {
+        let containers: Vec<String> = self
+            .seats
+            .iter()
+            .filter_map(|s| Some(format!("WoofSeat-{}_{}", s.cfg.name, s.lobby_id.as_ref()?)))
+            .collect();
+        for (name, playing) in self.priority.tick(&containers) {
+            let seat = name.trim_start_matches("WoofSeat-").split('_').next();
+            log::info!(
+                "plats '{}': {}",
+                seat.unwrap_or(&name),
+                if playing {
+                    "spelar, får företräde till processor och disk"
+                } else {
+                    "spelar inte längre, vanligt företräde"
+                }
+            );
+        }
+    }
+
+    /// Dedup körs bara när ingen har använt datorn på en stund: även med lägsta företräde tar
+    /// bees en hel processorkärna medan nyhämtade spel gås igenom.
+    fn supervise_dedup(&mut self) {
+        if !self.cfg.storage.dedup {
+            return;
+        }
+        let idle = self.idle_for(DEDUP_IDLE_MINUTES) && !self.priority.anyone_playing();
+        if self.dedup_running == Some(idle) {
+            return;
+        }
+        self.dedup_running = Some(idle);
+        self.dedup_status = match system::run_dedup(idle) {
+            Ok(s) => s,
+            Err(e) => format!("fel: {e:#}"),
+        };
+        log::info!("dedup: {}", self.dedup_status);
+    }
+
+    /// Spelar skrivbordens ljud på platsernas ljudkort så länge de visas lokalt.
+    fn supervise_sound(&mut self) {
+        let wanted: HashMap<String, (String, String)> = self
+            .seats
+            .iter()
+            .filter(|s| s.session.lock().unwrap().is_some())
+            .filter_map(|s| Some((s.cfg.name.clone(), (s.lobby_id.clone()?, s.sink.clone()?))))
+            .collect();
+        if wanted.is_empty() {
+            self.sounds.clear();
+            return;
+        }
+        // Svarar inte ljudservern får det som spelar vara i fred till nästa gång.
+        let Ok(playing) = sound::playing() else {
+            return;
+        };
+        self.sounds.retain(|seat, f| {
+            wanted
+                .get(seat)
+                .is_some_and(|(lobby, sink)| *lobby == f.lobby && *sink == f.sink)
+                && f.healthy(seat, &playing)
+        });
+        for (seat, (lobby, sink)) in wanted {
+            if self.sounds.contains_key(&seat) {
+                continue;
+            }
+            match sound::start(&run_dir(), &seat, &lobby, &sink) {
+                Ok(f) => {
+                    log::info!("plats '{seat}': ljudet spelas på {sink}");
+                    self.sounds.insert(seat, f);
+                }
+                Err(e) => log::warn!("plats '{seat}': ljud: {e:#}"),
+            }
+        }
+    }
+
+    /// Skickar platsernas valda mikrofoner till skrivborden och slutar när valet ändras,
+    /// skrivbordet byts eller mikrofonen kopplas ur.
+    fn supervise_mics(&mut self) {
+        self.sources = audio::sources().unwrap_or_default();
+        let wanted: HashMap<String, (String, String)> = self
+            .seats
+            .iter()
+            .filter(|s| self.sources.iter().any(|m| m.name == s.cfg.microphone))
+            .filter_map(|s| {
+                Some((
+                    s.cfg.name.clone(),
+                    (s.lobby_id.clone()?, s.cfg.microphone.clone()),
+                ))
+            })
+            .collect();
+        self.mics.retain(|seat, f| {
+            wanted
+                .get(seat)
+                .is_some_and(|(lobby, source)| *lobby == f.lobby && *source == f.source)
+                && f.alive()
+        });
+        for (seat, (lobby, source)) in wanted {
+            if self.mics.contains_key(&seat) || !mic::pipe(&run_dir(), &seat).exists() {
+                continue;
+            }
+            match mic::start(&run_dir(), &seat, &lobby, &source) {
+                Ok(f) => {
+                    log::info!("plats '{seat}': mikrofon {source}");
+                    self.mics.insert(seat, f);
+                }
+                Err(e) => log::warn!("plats '{seat}': mikrofon: {e:#}"),
+            }
+        }
+    }
+
+    /// Startar, byter och stoppar AirPlay-mottagarna så att de följer platserna. En mottagare
+    /// hör till ett visst skrivbord och görs om när skrivbordet startas om.
+    fn supervise_airplay(&mut self) {
+        let wanted: HashMap<String, String> = self
+            .seats
+            .iter()
+            .filter(|s| s.cfg.airplay)
+            .filter_map(|s| Some((s.cfg.name.clone(), s.lobby_id.clone()?)))
+            .collect();
+        let old: Vec<String> = self
+            .airplay
+            .iter()
+            .filter(|(seat, r)| wanted.get(*seat) != Some(&r.lobby) || !r.alive())
+            .map(|(seat, _)| seat.clone())
+            .collect();
+        for seat in old {
+            airplay::stop(&seat);
+            self.airplay.remove(&seat);
+        }
+        for (seat, lobby) in wanted {
+            // I Podmans NAT-nätverk (wifi) når inga telefoner fram till mottagaren.
+            if self.airplay.contains_key(&seat)
+                || network_mode() == "podman"
+                || !airplay::seat_has_audio(&run_dir(), &seat)
+            {
+                continue;
+            }
+            match self.image_ready(airplay::IMAGE) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    log::warn!("AirPlay: {e:#}");
+                    continue;
+                }
+            }
+            match airplay::start(&run_dir(), &seat, &lobby) {
+                Ok(r) => {
+                    self.note(format!("plats '{seat}': AirPlay-mottagare igång"));
+                    self.airplay.insert(seat, r);
+                }
+                Err(e) => log::warn!("plats '{seat}': AirPlay: {e:#}"),
+            }
+        }
+    }
+
+    /// Moonlight-klienter som startat en plats ansluts till platsens skrivbord. Görs två
+    /// sekunder efter att sessionen dök upp: Wolf kopplar först sin egen inmatning till den.
+    fn join_moonlight(&mut self) {
+        let sessions = self.wolf.sessions().unwrap_or_default();
+        self.ml_seen
+            .retain(|id, _| sessions.iter().any(|s| s["client_id"] == id.as_str()));
+        let mut wants = Vec::new();
+        for s in &sessions {
+            let (Some(app), Some(id)) = (s["app_id"].as_str(), s["client_id"].as_str()) else {
+                continue;
+            };
+            let Some(big) = [false, true]
+                .into_iter()
+                .find(|b| wolf::desktop_app_id(*b) == app)
+            else {
+                continue;
+            };
+            let Some(user) = self.client_user(id) else {
+                continue;
+            };
+            let Some(seat) = self.seats.iter().find(|r| r.cfg.user() == user) else {
+                self.open_moonlight_seat(&user, id, s);
+                return;
+            };
+            if !seat.cfg.pin.is_empty() {
+                if !self.ml_seen.contains_key(id) {
+                    self.ml_seen.insert(id.to_string(), Instant::now());
+                    self.note(format!(
+                        "Moonlight-klient {id}: {user}s skrivbord har PIN och öppnas inte via Moonlight"
+                    ));
+                }
+                continue;
+            }
+            if let Some(lobby) = &seat.lobby_id {
+                wants.push((id.to_string(), seat.cfg.name.clone(), lobby.clone(), big));
+            }
+        }
+        if wants.is_empty() {
+            return;
+        }
+        let Ok(lobbies) = self.wolf.lobbies() else {
+            return;
+        };
+        for (id, seat, lobby, big_picture) in wants {
+            let seen = *self.ml_seen.entry(id.clone()).or_insert_with(Instant::now);
+            let joined = lobbies.iter().any(|l| {
+                l["connected_sessions"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|c| c == id.as_str()))
+            });
+            if joined || seen.elapsed() < Duration::from_secs(2) {
+                continue;
+            }
+            match self.wolf.join_lobby(&lobby, &id, None) {
+                Ok(()) => {
+                    log::info!("plats '{seat}': Moonlight-klient {id} ansluten");
+                    if big_picture {
+                        open_big_picture(&seat, &lobby);
+                    }
+                }
+                Err(e) => log::warn!("plats '{seat}': Moonlight-klient {id}: {e:#}"),
+            }
+        }
+    }
+
+    /// Användaren vars skrivbord en Moonlight-klient öppnar.
+    fn client_user(&self, client: &str) -> Option<String> {
+        let chosen = self.cfg.clients.iter().find(|c| c.id == client);
+        if let Some(c) = chosen.filter(|c| !c.user.is_empty()) {
+            return Some(c.user.clone());
+        }
+        let seats = &self.cfg.seats;
+        let seat = seats.iter().find(|s| s.default).or(seats.first())?;
+        Some(seat.user().to_string())
+    }
+
+    /// Startar ett skrivbord för en användare utan fysisk plats, i klientens upplösning.
+    fn open_moonlight_seat(&mut self, user: &str, client: &str, session: &Value) {
+        let num = |k: &str, min: u64, max: u64, or: u32| {
+            session[k]
+                .as_u64()
+                .filter(|v| (min..=max).contains(v))
+                .map_or(or, |v| v as u32)
+        };
+        let app = self.cfg.clients.iter().find(|c| c.id == client);
+        self.moonlight_seats.push(SeatConfig {
+            name: format!("{MOONLIGHT_SEAT}{user}"),
+            user: user.to_string(),
+            output: String::new(),
+            width: num("video_width", 320, 7680, 1920),
+            height: num("video_height", 200, 4320, 1080),
+            refresh: num("video_refresh_rate", 24, 240, 60),
+            app: app.map(|c| c.app.clone()).filter(|a| !a.is_empty()),
+            local: false,
+            default: false,
+            ..SeatConfig::new_default("")
+        });
+        self.note(format!("startar {user}s skrivbord för en Moonlight-klient"));
+        self.reconcile_seats(true);
+    }
+
+    /// Skrivbord som startats för Moonlight-klienter och lever kvar sedan woof-seatd startades om.
+    fn restore_moonlight_seats(&mut self) {
+        for (name, (_, key)) in Self::lobby_state() {
+            let (Some(user), Ok(key)) = (
+                name.strip_prefix(MOONLIGHT_SEAT),
+                serde_json::from_str::<Value>(&key),
+            ) else {
+                continue;
+            };
+            let num = |k: &str| key[k].as_u64().unwrap_or(0) as u32;
+            self.moonlight_seats.push(SeatConfig {
+                user: user.to_string(),
+                output: String::new(),
+                width: num("w"),
+                height: num("h"),
+                refresh: num("r"),
+                app: key["app"].as_str().map(str::to_string),
+                local: false,
+                name: name.clone(),
+                default: false,
+                ..SeatConfig::new_default("")
+            });
+        }
+    }
+
     /// Språk, tangentbord och nätverk i en runner. `mac` sätts bara för platser.
-    fn customize_runner(&self, runner: &mut Value, mac: Option<&str>) -> Result<()> {
+    fn customize_runner(&self, runner: &mut Value, network: &str) -> Result<()> {
         if runner["type"]
             .as_str()
             .is_some_and(|t| t.eq_ignore_ascii_case("docker"))
         {
             let mut env = runner["env"].as_array().cloned().unwrap_or_default();
             wolf::apply_env(&mut env, &self.cfg.locale_env());
+            // Inte i lobby_key: en ändrad tidszon ska inte stänga skrivbord som körs.
+            wolf::apply_env(&mut env, &[format!("TZ={}", self.cfg.desktop.timezone)]);
             runner["env"] = Value::Array(env);
-            wolf::apply_network(runner, &network_mode(), mac)?;
+            wolf::apply_network(runner, network)?;
         }
         Ok(())
     }
@@ -442,7 +923,7 @@ impl Daemon {
                 continue;
             }
             let mut updated = app.clone();
-            self.customize_runner(&mut updated["runner"], None)?;
+            self.customize_runner(&mut updated["runner"], SEPARATE_NETWORK)?;
             if updated != app {
                 let id = app["id"].as_str().unwrap_or_default().to_string();
                 self.wolf.delete_app(&id)?;
@@ -456,7 +937,15 @@ impl Daemon {
         Ok(())
     }
 
+    /// Datorns tidszon: styr bl.a. när på natten uppdateringar görs.
+    fn apply_timezone(&mut self) {
+        if let Err(e) = system::set_timezone(&self.cfg.desktop.timezone) {
+            self.note(format!("tidszon: {e:#}"));
+        }
+    }
+
     fn apply_dedup(&mut self) {
+        self.dedup_running = None;
         self.dedup_status =
             match system::apply_dedup(self.cfg.storage.dedup, self.cfg.storage.dedup_hash_mb) {
                 Ok(s) => s,
@@ -474,8 +963,7 @@ impl Daemon {
                     WebCommand::RestartSeat(name) => {
                         let i = self.seat_index(&name)?;
                         self.note(format!("plats '{name}': startas om (skrivbordet stängs)"));
-                        self.stop_local(i);
-                        self.stop_lobby(i);
+                        self.stop_seat(i);
                         self.seats[i].restarts = 0;
                         self.start_seat(i);
                     }
@@ -498,6 +986,10 @@ impl Daemon {
                         self.note(format!(
                             "plats '{name}': kopplade från {n} Moonlight-klient(er)"
                         ));
+                    }
+                    WebCommand::CloseDesktop(name) => {
+                        self.moonlight_seats.retain(|m| m.name != name);
+                        self.reconcile_seats(true);
                     }
                     WebCommand::RestartWolf => {
                         self.note("startar om Wolf och alla skrivbord");
@@ -550,6 +1042,9 @@ impl Daemon {
                 self.note(format!("ljudprofil: {e:#}"));
             }
         }
+        if old.desktop.timezone != self.cfg.desktop.timezone {
+            self.apply_timezone();
+        }
         if old.locale_env() != self.cfg.locale_env() {
             if let Err(e) = self.apply_settings_to_moonlight_apps() {
                 self.note(format!("kunde inte uppdatera Moonlight-apparna: {e:#}"));
@@ -569,7 +1064,7 @@ impl Daemon {
         if let Err(e) = self.prepare_wolf() {
             self.note(format!("{e:#}"));
         }
-        self.reconcile_seats();
+        self.reconcile_seats(false);
 
         // Enheter vars plats ändrats släpps och tas över igen vid nästa genomsökning.
         let rules = self.seat_rules();
@@ -585,20 +1080,27 @@ impl Daemon {
 
     /// Allt som gör att lobbyn (skrivbordet) måste startas om om det ändras.
     fn lobby_key(&self, sc: &SeatConfig) -> String {
-        json!({
+        let mut key = json!({
             "w": sc.width, "h": sc.height, "r": sc.refresh, "app": sc.app, "pin": sc.pin,
-            "defapp": self.cfg.wolf.app, "env": self.cfg.locale_env(), "net": network_mode(),
-        })
-        .to_string()
+            "caps": "cuda", "ljud": 2, "pod": 1, "defapp": self.cfg.wolf.app, "env": self.cfg.locale_env(), "net": network_mode(),
+        });
+        if sc.user() != sc.name {
+            key["user"] = json!(sc.user());
+        }
+        key.to_string()
     }
 
     /// Startar, stoppar och flyttar platser så att de stämmer med konfigurationen.
-    fn reconcile_seats(&mut self) {
+    ///
+    /// `keep_size`: skrivbord som körs behåller sin storlek även om skärmen är en annan
+    /// (bilden skalas). Används när skärmar kopplas in och ur: att byta storlek startar om
+    /// skrivbordet och stänger det som är öppet.
+    fn reconcile_seats(&mut self, keep_size: bool) {
         self.outputs = self.sway.outputs().unwrap_or_default();
         if audio::available() {
             self.sinks = audio::sinks().unwrap_or_default();
         }
-        let names: Vec<String> = self.outputs.iter().map(|(n, _)| n.clone()).collect();
+        let names: Vec<String> = self.outputs.iter().map(|o| o.name.clone()).collect();
 
         // Skärmar: platser med angiven skärm först, sedan "*" i tur och ordning.
         // Platser utan skärm körs ändå (bara via Moonlight).
@@ -619,7 +1121,48 @@ impl Daemon {
             if let Some(o) = &out {
                 used.insert(o.clone());
             }
-            wanted.push((sc.clone(), out));
+            // 0 = automatiskt. Saknas skärmen just nu behåller ett skrivbord som redan körs
+            // sin storlek, så att det inte startas om i onödan.
+            let mut c = sc.clone();
+            let current = self.seats.iter().find(|s| s.cfg.name == sc.name);
+            match current {
+                Some(cur) if out.is_none() || (keep_size && cur.lobby_id.is_some()) => {
+                    if c.width == 0 {
+                        (c.width, c.height) = (cur.cfg.width, cur.cfg.height);
+                    }
+                    if c.refresh == 0 {
+                        c.refresh = cur.cfg.refresh;
+                    }
+                }
+                _ => {
+                    (c.width, c.height, c.refresh) = sway::resolve_mode(
+                        c.width,
+                        c.height,
+                        c.refresh,
+                        self.output_modes(out.as_deref()),
+                    );
+                }
+            }
+            wanted.push((c, out));
+        }
+        // En användare som fått en fysisk plats, eller som ingen klient längre har, behöver inget
+        // eget skrivbord för Moonlight.
+        let cfg = &self.cfg;
+        self.moonlight_seats.retain(|m| {
+            !cfg.seats.iter().any(|s| s.user() == m.user)
+                && cfg.clients.iter().any(|c| c.user == m.user)
+        });
+        wanted.extend(self.moonlight_seats.iter().map(|m| (m.clone(), None)));
+
+        // Byter användare plats måste alla berörda skrivbord stängas innan något startar: två
+        // skrivbord får aldrig använda samma hemmapp samtidigt.
+        for i in 0..self.seats.len() {
+            let new = wanted
+                .iter()
+                .find(|(c, _)| c.name == self.seats[i].cfg.name);
+            if new.is_none_or(|(c, _)| c.user() != self.seats[i].cfg.user()) {
+                self.stop_seat(i);
+            }
         }
 
         // Ta bort platser som försvunnit; starta om lobbyn för de som ändrats.
@@ -628,8 +1171,7 @@ impl Daemon {
             let name = self.seats[i].cfg.name.clone();
             match wanted.iter().find(|(c, _)| c.name == name).cloned() {
                 None => {
-                    self.stop_local(i);
-                    self.stop_lobby(i);
+                    self.stop_seat(i);
                     let s = self.seats.remove(i);
                     for d in self.devices.values() {
                         if d.seat == s.cfg.name {
@@ -637,6 +1179,9 @@ impl Daemon {
                         }
                     }
                     self.forget_lobby(&s.cfg.name);
+                    airplay::stop(&s.cfg.name);
+                    self.airplay.remove(&s.cfg.name);
+                    seatnet::remove(&s.cfg.name);
                     self.note(format!("plats '{name}' borttagen"));
                     continue;
                 }
@@ -655,8 +1200,7 @@ impl Daemon {
                         self.note(format!(
                             "plats '{name}': inställningar ändrade, skrivbordet startas om"
                         ));
-                        self.stop_local(i);
-                        self.stop_lobby(i);
+                        self.stop_seat(i);
                         self.seats[i].output = out.clone();
                         self.seats[i].output_desc = self.output_desc(out.as_deref());
                         self.seats[i].restarts = 0;
@@ -699,6 +1243,7 @@ impl Daemon {
                 status: "startar".into(),
                 local_on: sc.local,
                 screen_on: true,
+                sink: None,
                 last_input_ms: input::now_ms(),
                 moonlight: 0,
                 cfg: sc,
@@ -726,10 +1271,17 @@ impl Daemon {
         out.and_then(|o| {
             self.outputs
                 .iter()
-                .find(|(n, _)| n == o)
-                .map(|(_, d)| d.clone())
+                .find(|x| x.name == o)
+                .map(|x| x.desc.clone())
         })
         .unwrap_or_default()
+    }
+
+    /// Lägena som en skärm stödjer (tomt om den inte är ansluten).
+    fn output_modes(&self, out: Option<&str>) -> &[sway::Mode] {
+        out.and_then(|o| self.outputs.iter().find(|x| x.name == o))
+            .map(|x| x.modes.as_slice())
+            .unwrap_or_default()
     }
 
     /// Startar platsens skrivbord (lobby) och, om den ska visas lokalt, den lokala visningen.
@@ -806,30 +1358,47 @@ impl Daemon {
                     self.seats[idx].lobby_key = key;
                     return Ok(LobbyStart::Ready);
                 }
-                let pin = wolf::pin_digits(&self.seats[idx].cfg.pin);
-                let _ = self.wolf.stop_lobby(&id, pin.as_deref());
+                self.stop_lobby_id(&name, &id, &old_key);
             }
         }
 
         let sc = self.seats[idx].cfg.clone();
         let app_title = sc.app.clone().unwrap_or_else(|| self.cfg.wolf.app.clone());
-        let app = self
-            .wolf
-            .find_app(&app_title)?
-            .with_context(|| format!("hittar ingen Wolf-app '{app_title}'"))?;
+        let app = match self.woof_app(&app_title)? {
+            Some(app) => app,
+            None => self
+                .wolf
+                .find_app(&app_title)?
+                .with_context(|| format!("hittar ingen Wolf-app '{app_title}'"))?,
+        };
         let mut runner = app["runner"].clone();
         if runner["type"]
             .as_str()
             .is_some_and(|t| t.eq_ignore_ascii_case("docker"))
         {
             runner["name"] = json!(format!("WoofSeat-{name}"));
+            let mut mounts = runner["mounts"].as_array().cloned().unwrap_or_default();
+            mounts.push(json!(airplay::seat_mount(&run_dir(), &name)?));
+            runner["mounts"] = Value::Array(mounts);
         }
-        self.customize_runner(&mut runner, Some(&wolf::seat_mac(&name)))?;
         if let Some(image) = runner["image"].as_str() {
             if !self.image_ready(image)? {
                 return Ok(LobbyStart::Pulling(image.to_string()));
             }
         }
+        let mut network = network_mode();
+        if network != "podman" {
+            network = match seatnet::start(&name, &network, &wolf::seat_mac(&name)) {
+                Ok(n) => n,
+                Err(e) => {
+                    self.note(format!(
+                        "plats '{name}': {e:#}. Använder datorns adress tills skrivbordet startas om"
+                    ));
+                    "podman".into()
+                }
+            };
+        }
+        self.customize_runner(&mut runner, &network)?;
 
         let render = read_env(&wolf_env(), "WOLF_RENDER_NODE")
             .unwrap_or_else(|| "/dev/dri/renderD128".into());
@@ -842,10 +1411,10 @@ impl Daemon {
             "video_settings": {
                 "width": sc.width, "height": sc.height, "refresh_rate": sc.refresh,
                 "wayland_render_node": render, "runner_render_node": render,
-                "video_producer_buffer_caps": "video/x-raw",
+                "video_producer_buffer_caps": wolf::BUFFER_CAPS,
             },
             "audio_settings": { "channel_count": 2 },
-            "runner_state_folder": wolf::seat_folder(&name),
+            "runner_state_folder": wolf::seat_folder(sc.user()),
             "runner": runner,
         });
         if let Some(pin) = wolf::pin_digits(&sc.pin) {
@@ -859,6 +1428,9 @@ impl Daemon {
         );
         let id = self.wolf.create_lobby(&req)?;
         self.remember_lobby(&name, &id, &key);
+        if self.has_steam(&sc) && (sc.big_picture || app_title == STEAM_APP) {
+            open_big_picture(&name, &id);
+        }
         self.seats[idx].lobby_id = Some(id);
         self.seats[idx].lobby_key = key;
         Ok(LobbyStart::Ready)
@@ -914,11 +1486,47 @@ impl Daemon {
     }
 
     fn stop_lobby(&mut self, idx: usize) {
+        let key = std::mem::take(&mut self.seats[idx].lobby_key);
         if let Some(id) = self.seats[idx].lobby_id.take() {
-            let pin = wolf::pin_digits(&self.seats[idx].cfg.pin);
-            let _ = self.wolf.stop_lobby(&id, pin.as_deref());
+            self.stop_lobby_id(&self.seats[idx].cfg.name, &id, &key);
         }
-        self.seats[idx].lobby_key.clear();
+    }
+
+    /// Stoppar en lobby med den PIN den skapades med (kan ha ändrats sedan dess) och väntar
+    /// tills containern är borta: nästa har samma nätverksadress och kan annars inte starta.
+    fn stop_lobby_id(&self, seat: &str, id: &str, key: &str) {
+        let pin = serde_json::from_str::<Value>(key)
+            .ok()
+            .and_then(|k| wolf::pin_digits(k["pin"].as_str()?));
+        if let Err(e) = self.wolf.stop_lobby(id, pin.as_deref()) {
+            log::warn!("plats '{seat}': kunde inte stoppa skrivbordet {id}: {e:#}");
+            return;
+        }
+        let filter = format!("name=WoofSeat-{seat}_{id}");
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < deadline {
+            match Command::new("podman")
+                .args(["ps", "-q", "--filter", &filter])
+                .output()
+            {
+                Ok(o) if !o.stdout.is_empty() => std::thread::sleep(Duration::from_millis(300)),
+                _ => break,
+            }
+        }
+        // Wolf städar platsens udev-mapp strax efter att containern försvunnit.
+        std::thread::sleep(Duration::from_secs(1));
+    }
+
+    /// Stoppar platsens skrivbord och lokala visning. Skrivbordet först, med tid att stängas:
+    /// försvinner visningen medan Wolf fortfarande ritar rivs grafikkortets kontext (CUDA)
+    /// och hela Wolf kraschar, med alla platser.
+    fn stop_seat(&mut self, idx: usize) {
+        if self.seats[idx].lobby_id.is_some() {
+            self.stop_lobby(idx);
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        self.stop_local(idx);
+        std::thread::sleep(Duration::from_millis(500));
     }
 
     fn start_local_logged(&mut self, idx: usize) {
@@ -950,21 +1558,43 @@ impl Daemon {
             .map(|(id, _)| id)
             .context("platsen saknar klient i Wolf (starta om woof-seatd)")?;
 
+        // Skärmen i samma läge som skrivbordet. Saknar den upplösningen skalas bilden.
+        // Tänds före ljudvalet: HDMI/DP-ljudet finns bara när skärmen är tänd.
+        let c = &self.seats[idx].cfg;
+        let modes = self.output_modes(Some(&output));
+        if let Some(m) = sway::closest_mode(c.width, c.height, c.refresh, modes) {
+            if let Err(e) = self.sway.set_output_mode(&output, m) {
+                log::warn!("plats '{name}': kunde inte ställa in skärmens läge: {e:#}");
+            }
+        }
+        let _ = self.sway.set_output_power(&output, true);
+
         // Ljud: platsens utgång, annars skärmens HDMI/DP-ljud, annars standardutgången
-        // om det bara finns en plats.
-        let fallback = if self.cfg.seats.len() == 1 {
-            audio::default_sink()
-        } else {
-            None
+        // om det bara finns en plats. Utgången dyker upp en stund efter att skärmen tänts.
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let sink = loop {
+            if !audio::available() {
+                break None;
+            }
+            self.sinks = audio::sinks().unwrap_or_default();
+            let fallback = if self.cfg.seats.len() == 1 {
+                audio::default_sink()
+            } else {
+                None
+            };
+            let s = &self.seats[idx];
+            let sink = audio::pick_sink(
+                &self.sinks,
+                &s.cfg.audio_sink,
+                &s.output_desc,
+                fallback.as_deref(),
+            );
+            if sink.is_some() || Instant::now() >= deadline {
+                break sink;
+            }
+            std::thread::sleep(Duration::from_millis(400));
         };
         let s = &self.seats[idx];
-        let sink = audio::pick_sink(
-            &self.sinks,
-            &s.cfg.audio_sink,
-            &s.output_desc,
-            fallback.as_deref(),
-        );
-        let audio = sink.as_deref().map(|x| (audio::PULSE_SERVER, x));
         let _ = std::fs::remove_file(&s.video_socket);
 
         let id = wolf::start_viewer_session(
@@ -976,7 +1606,6 @@ impl Daemon {
                 height: s.cfg.height,
                 refresh: s.cfg.refresh,
                 video_socket: &s.video_socket,
-                audio,
                 video_port: self.cfg.wolf.video_port,
                 audio_port: self.cfg.wolf.audio_port,
                 secret: wolf::random_secret(),
@@ -1003,12 +1632,12 @@ impl Daemon {
             .join_lobby(&lobby, &id, pin.as_deref())
             .context("kunde inte ansluta till skrivbordet")?;
 
-        let _ = self.sway.set_output_power(&output, true);
         self.sway
             .launch_viewer(&s.workspace, &output, &s.video_socket)?;
         let s = &mut self.seats[idx];
         s.last_viewer_launch = Instant::now();
         s.screen_on = true;
+        s.sink = sink.clone();
         s.last_input_ms = input::now_ms();
         s.status = format!("kör på {output}");
         log::info!(
@@ -1020,6 +1649,7 @@ impl Daemon {
                 "plats '{name}': ingen ljudutgång vald, platsen blir tyst lokalt"
             ));
         }
+        self.supervise_sound();
         Ok(())
     }
 
@@ -1080,7 +1710,11 @@ impl Daemon {
         if !check {
             return;
         }
-        let lobbies = self.wolf.lobbies().unwrap_or_default();
+        // Svarar Wolf inte är det Wolf som startar om: vänta, i stället för att förbruka
+        // platsernas startförsök.
+        let Ok(lobbies) = self.wolf.lobbies() else {
+            return;
+        };
         let running: HashSet<String> = self
             .wolf
             .running_sessions()
@@ -1267,8 +1901,14 @@ impl Daemon {
             .unwrap_or_default()
             .iter()
             .filter_map(|a| a["runner"]["image"].as_str().map(str::to_string))
-            .filter(|i| i.starts_with(WOOF_IMAGE_PREFIX))
             .collect();
+        // Platsernas skrivbord: Moonlight-valen pekar på platsen och har ingen egen avbildning.
+        imgs.extend(self.cfg.seats.iter().filter_map(|s| {
+            let app = s.app.as_ref().unwrap_or(&self.cfg.wolf.app);
+            let app = self.woof_app(app).ok()??;
+            app["runner"]["image"].as_str().map(str::to_string)
+        }));
+        imgs.retain(|i| i.starts_with(WOOF_IMAGE_PREFIX));
         imgs.sort();
         imgs.dedup();
         imgs
@@ -1454,8 +2094,7 @@ impl Daemon {
                     self.note(format!(
                         "plats '{seat}': Ctrl+Alt+Del två gånger, startar om skrivbordet"
                     ));
-                    self.stop_local(i);
-                    self.stop_lobby(i);
+                    self.stop_seat(i);
                     self.seats[i].restarts = 0;
                     self.start_seat(i);
                 } else {
@@ -1582,11 +2221,17 @@ impl Daemon {
             .cfg
             .seats
             .iter()
+            .chain(&self.moonlight_seats)
             .map(|c| {
                 let rt = self.seats.iter().find(|s| s.cfg.name == c.name);
                 json!({
                     "config": c,
+                    "user": c.user(),
+                    "moonlight_only": c.name.starts_with(MOONLIGHT_SEAT),
                     "output": rt.and_then(|s| s.output.clone()),
+                    "mode": rt.map(|s| json!({
+                        "width": s.cfg.width, "height": s.cfg.height, "refresh": s.cfg.refresh,
+                    })),
                     "status": rt.map(|s| s.status.clone()).unwrap_or_else(|| "startar".into()),
                     "local_on": rt.map(|s| s.local_on).unwrap_or(false),
                     "screen_on": rt.map(|s| s.screen_on).unwrap_or(false),
@@ -1600,7 +2245,12 @@ impl Daemon {
             .moonlight_apps()
             .unwrap_or_default()
             .iter()
-            .map(|a| json!({"id": a["id"], "title": a["title"], "image": a["runner"]["image"]}))
+            .map(|a| {
+                json!({
+                    "id": a["id"], "title": a["title"], "image": a["runner"]["image"],
+                    "desktop": wolf::is_desktop_app(a),
+                })
+            })
             .collect();
         let mut catalog: Vec<String> = self
             .wolf
@@ -1610,6 +2260,8 @@ impl Daemon {
             .filter(|p| p["id"] != wolf::MOONLIGHT_PROFILE)
             .flat_map(|p| p["apps"].as_array().cloned().unwrap_or_default())
             .filter_map(|a| a["title"].as_str().map(str::to_string))
+            // Woofs "Skrivbord" är samma skrivbord med svenska och rättningar.
+            .filter(|t| t != "Desktop (xfce)")
             .collect();
         catalog.sort();
         catalog.dedup();
@@ -1625,7 +2277,13 @@ impl Daemon {
             .unwrap_or_default()
             .into_iter()
             .filter(|(_, f)| !f.starts_with("woof-") && !seat_folders.contains(f))
-            .map(|(id, folder)| json!({"id": id, "folder": folder}))
+            .map(|(id, folder)| {
+                let c = self.cfg.clients.iter().find(|c| c.id == id);
+                json!({
+                    "id": id, "folder": folder, "opens": self.client_user(&id),
+                    "name": c.map(|c| &c.name), "user": c.map(|c| &c.user), "app": c.map(|c| &c.app),
+                })
+            })
             .collect();
         let pending: Vec<Value> = self
             .wolf
@@ -1644,7 +2302,12 @@ impl Daemon {
 
         let view = json!({
             "seats": seats,
-            "outputs": self.outputs.iter().map(|(n, d)| json!({"name": n, "desc": d})).collect::<Vec<_>>(),
+            "outputs": self.outputs.iter().map(|o| json!({
+                "name": o.name, "desc": o.desc,
+                "modes": o.modes.iter().map(|m| json!({
+                    "width": m.width, "height": m.height, "hz": m.hz(),
+                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
             "sinks": self.sinks,
             "devices": devices,
             "desktop": self.cfg.desktop,
@@ -1665,6 +2328,8 @@ impl Daemon {
                 .and_then(|t| serde_json::from_str::<Value>(&t).ok()),
             "moonlight_apps": apps,
             "catalog": catalog,
+            "sources": self.sources,
+            "seat_apps": [DESKTOP_APP, KDE_APP],
             "clients": clients,
             "pending_pairings": pending,
             "messages": self.messages,
@@ -1703,11 +2368,34 @@ fi"#;
     Ok(())
 }
 
+/// Wolf slutar rita pekaren 5 s efter senaste rörelsen (hårdkodat i gst-wayland-display).
+/// En tom rörelse så här ofta håller den synlig ...
+const POINTER_KEEPALIVE: Duration = Duration::from_secs(3);
+/// ... så här länge efter senaste riktiga inmatning. Sedan får pekaren döljas, så att
+/// skrivbordets egen skärmsläckare kan märka att ingen är där.
+const POINTER_VISIBLE: Duration = Duration::from_secs(180);
+
 /// En tråd per plats som skickar inmatning till Wolf, och slår ihop musrörelser
 /// som hunnit samlas på hög så att musen inte släpar efter.
 fn spawn_sender(wolf: WolfClient, session: Arc<Mutex<Option<String>>>, rx: Receiver<Outgoing>) {
     std::thread::spawn(move || {
-        while let Ok(first) = rx.recv() {
+        let mut last_input: Option<Instant> = None;
+        loop {
+            let first = match rx.recv_timeout(POINTER_KEEPALIVE) {
+                Ok(m) => m,
+                Err(RecvTimeoutError::Timeout) => {
+                    // Tom rörelse (0,0): håller pekaren synlig utan att flytta den.
+                    if last_input.is_some_and(|t| t.elapsed() < POINTER_VISIBLE) {
+                        if let Some(id) = session.lock().unwrap().clone() {
+                            let p = packets::mouse_move_rel(0, 0);
+                            let _ = wolf.send_input(&id, &packets::to_hex(&p));
+                        }
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
+            last_input = Some(Instant::now());
             let mut batch = vec![first];
             while let Ok(more) = rx.try_recv() {
                 batch.push(more);

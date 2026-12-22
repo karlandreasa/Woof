@@ -250,11 +250,16 @@ impl WolfClient {
         Ok(())
     }
 
-    pub fn running_sessions(&self) -> Result<Vec<String>> {
+    pub fn sessions(&self) -> Result<Vec<Value>> {
         Ok(self.get("/api/v1/sessions")?["sessions"]
             .as_array()
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default())
+    }
+
+    pub fn running_sessions(&self) -> Result<Vec<String>> {
+        Ok(self
+            .sessions()?
             .iter()
             .filter_map(|s| s["client_id"].as_str().map(str::to_string))
             .collect())
@@ -367,6 +372,61 @@ pub fn seat_mac(seat: &str) -> String {
     )
 }
 
+/// Fast app-id för Moonlight. Måste vara ett tal (int): Wolf tolkar det med `stoi` när en
+/// klient är ansluten.
+pub fn app_id(name: &str) -> String {
+    let h = name.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ b as u32).wrapping_mul(0x0100_0193)
+    });
+    (h % 900_000_000 + 100_000_000).to_string()
+}
+
+/// Bildrutorna stannar i grafikkortets minne hela vägen (Nvidia).
+pub const BUFFER_CAPS: &str = "video/x-raw(memory:CUDAMemory)";
+
+const SEAT_MARK: &str = "#woof-plats:";
+/// Väntar tills Wolf stoppar appen eller själv försvinner. Processen ärver Wolfs öppna
+/// portar: utan att stänga dem kan Wolf inte starta igen efter en krasch.
+const SEAT_WAIT: &str = "for f in /proc/self/fd/*; do n=${f##*/}; [ $n -gt 2 ] && eval exec $n'>&-'; done; while kill -0 $PPID; do sleep 2; done";
+
+/// Moonlight-valet som öppnar klientens skrivbord. Det kör inget eget: woof-seatd ansluter
+/// klienten till rätt skrivbord när den kommer. Kommentaren i kommandot gör att appen känns igen,
+/// även efter att Wolf startats om och gett den ett nytt id. `big_picture`: valet som även öppnar
+/// Steam Big Picture.
+pub fn desktop_app(template: &Value, title: &str, big_picture: bool) -> Value {
+    let what = if big_picture {
+        "bigpicture"
+    } else {
+        "skrivbord"
+    };
+    let mut app = template.clone();
+    app["title"] = json!(title);
+    app["id"] = json!(desktop_app_id(big_picture));
+    // Samma slags minne som skrivborden: annars bryts strömmen när Wolf byter från klientens
+    // svarta väntebild till skrivbordet.
+    app["video_producer_buffer_caps"] = json!(BUFFER_CAPS);
+    app["runner"] = json!({
+        "type": "process",
+        "run_cmd": format!("bash -c \"{SEAT_WAIT} {SEAT_MARK}{what}\""),
+    });
+    app
+}
+
+pub fn desktop_app_id(big_picture: bool) -> String {
+    app_id(if big_picture {
+        "woof/bigpicture"
+    } else {
+        "woof/skrivbord"
+    })
+}
+
+/// Är appen ett av Woofs val som öppnar klientens skrivbord (även från äldre versioner)?
+pub fn is_desktop_app(app: &Value) -> bool {
+    app["runner"]["run_cmd"]
+        .as_str()
+        .is_some_and(|c| c.contains(SEAT_MARK))
+}
+
 /// Byter ut språk/tangentbord i en lista med miljövariabler.
 pub fn apply_env(env: &mut Vec<Value>, locale_env: &[String]) {
     let keys: Vec<&str> = locale_env
@@ -381,8 +441,8 @@ pub fn apply_env(env: &mut Vec<Value>, locale_env: &[String]) {
     env.extend(locale_env.iter().map(|e| Value::String(e.clone())));
 }
 
-/// Sätter Docker-nätverk (och fast MAC-adress) i en runner-definition.
-pub fn apply_network(runner: &mut Value, network: &str, mac: Option<&str>) -> Result<()> {
+/// Sätter nätverket i en runner-definition ("podman" = Podmans vanliga NAT).
+pub fn apply_network(runner: &mut Value, network: &str) -> Result<()> {
     let base = runner["base_create_json"]
         .as_str()
         .unwrap_or("{}")
@@ -394,25 +454,19 @@ pub fn apply_network(runner: &mut Value, network: &str, mac: Option<&str>) -> Re
     if !create.is_object() {
         create = json!({});
     }
+    if let Some(o) = create.as_object_mut() {
+        o.remove("NetworkingConfig");
+        o.remove("MacAddress");
+    }
     if network.is_empty() || network == "podman" || network == "default" {
         if let Some(hc) = create["HostConfig"].as_object_mut() {
             hc.remove("NetworkMode");
-        }
-        if let Some(o) = create.as_object_mut() {
-            o.remove("NetworkingConfig");
-            o.remove("MacAddress");
         }
     } else {
         if !create["HostConfig"].is_object() {
             create["HostConfig"] = json!({});
         }
         create["HostConfig"]["NetworkMode"] = json!(network);
-        let mut endpoint = json!({});
-        if let Some(mac) = mac {
-            endpoint["MacAddress"] = json!(mac);
-            create["MacAddress"] = json!(mac);
-        }
-        create["NetworkingConfig"] = json!({ "EndpointsConfig": { network: endpoint } });
     }
     runner["base_create_json"] = json!(serde_json::to_string_pretty(&create)?);
     Ok(())
@@ -424,10 +478,8 @@ pub struct LocalSessionSpec<'a> {
     pub width: u32,
     pub height: u32,
     pub refresh: u32,
-    /// unixfdsink-socket (sökväg som syns både i Wolf-containern och på värden).
+    /// Bildens socket (sökväg som syns både i Wolf-containern och på värden).
     pub video_socket: &'a str,
-    /// Pulse-server och utgång för ljudet. None = inget ljud.
-    pub audio: Option<(&'a str, &'a str)>,
     pub video_port: u16,
     pub audio_port: u16,
     /// 16 byte som identifierar sessionens "ping".
@@ -435,48 +487,61 @@ pub struct LocalSessionSpec<'a> {
 }
 
 /// Skapar en Wolf-session utan Moonlight-klient: bilden går okodad till en lokal
-/// visare via unixfdsink och ljudet till en PipeWire-utgång på värden. Sessionen
+/// visare via cudaipcsink. Ljudet spelas inte härifrån utan av `sound`. Sessionen
 /// ansluts sedan till platsens lobby (där skrivbordet körs) med `join_lobby`.
 pub fn start_viewer_session(wolf: &WolfClient, spec: &LocalSessionSpec) -> Result<String> {
     let zero_hex = "00".repeat(16);
+    // Wolf läser den första appen i Moonlight-listan även när ingen app anges, och hänger
+    // sig om listan är tom. Lägg då dit en tillfällig app medan sessionen skapas.
+    let placeholder = if wolf.moonlight_apps()?.is_empty() {
+        let mut app = wolf
+            .find_app("Desktop (xfce)")?
+            .context("hittar ingen app i Wolfs katalog")?;
+        app["id"] = json!(app_id("tillfällig"));
+        wolf.add_app(&app)?;
+        Some(app_id("tillfällig"))
+    } else {
+        None
+    };
     let created = wolf.post(
         "/api/v1/sessions/add",
         &json!({
             "client_ip": "127.0.0.1",
             "aes_key": zero_hex,
             "aes_iv": zero_hex,
-            "rtsp_fake_ip": "",
-            "video_width": spec.width,
-            "video_height": spec.height,
-            "video_refresh_rate": spec.refresh,
+            // Får inte vara tom: Moonlight skickar ingen adress, och Wolf skulle då koppla
+            // klientens ström till den här sessionen i stället för klientens egen.
+            "rtsp_fake_ip": format!("woof-{}", spec.seat),
+            // Gäller bara sessionens egen, osynliga compositor (skrivbordet körs i lobbyn).
+            // Den kopierar varje bildruta till vanligt minne, så den hålls minimal.
+            "video_width": 320,
+            "video_height": 180,
+            "video_refresh_rate": 10,
             "audio_channel_count": 2,
             "client_id": spec.client_id,
         }),
-    )?;
+    );
+    if let Some(id) = placeholder {
+        wolf.delete_app(&id)?;
+    }
+    let created = created?;
     let session_id = created["session_id"]
         .as_str()
         .map(str::to_string)
         .ok_or_else(|| anyhow!("Wolf returnerade inget session_id: {created}"))?;
 
-    // Bilden: Wolfs compositor -> vanligt minne (WOLF_USE_ZERO_COPY=FALSE) -> BGRx -> unixfdsink.
+    // Bilden: lobbyns compositor -> CUDA-minne på grafikkortet -> cudaipcsink.
     let video_pipeline = format!(
-        "interpipesrc name=interpipesrc_{{session_id}}_video listen-to={{session_id}}_video \
+        "interpipesrc name=interpipesrc_{{session_id}}_video listen-to=woof_vantar_{{session_id}} \
          is-live=true stream-sync=restart-ts \
-         max-bytes=0 max-buffers=1 leaky-type=downstream ! videoconvert ! \
-         video/x-raw,format=BGRx ! unixfdsink socket-path={}",
+         max-bytes=0 max-buffers=1 leaky-type=downstream ! cudaipcsink ipc-mode=mmap sync=false address={}",
         spec.video_socket
     );
     // Namnen behövs för att Wolf ska kunna byta källa till lobbyn när sessionen ansluts.
-    let audio_src = "interpipesrc name=interpipesrc_{session_id}_audio listen-to={session_id}_audio is-live=true \
-         stream-sync=restart-ts max-bytes=0 max-buffers=3 block=false";
-    let audio_pipeline = match spec.audio {
-        Some((server, sink)) => format!(
-            "{audio_src} ! audioconvert ! audioresample ! pulsesink server={server} device={sink} \
-             client-name=woof-{} sync=false",
-            spec.seat
-        ),
-        None => format!("{audio_src} ! fakesink sync=false"),
-    };
+    // Ljudet tas en annan väg (se sound.rs).
+    let audio_pipeline = "interpipesrc name=interpipesrc_{session_id}_audio \
+         listen-to={session_id}_audio is-live=true stream-sync=restart-ts max-bytes=0 \
+         max-buffers=3 leaky-type=downstream ! fakesink sync=false";
 
     // rtp_secret_payload är std::array<char,16> i Wolf. Första försöket som talföljd,
     // andra som sträng, ifall Wolfs JSON-läsare tolkar char annorlunda.
@@ -587,6 +652,14 @@ mod tests {
     }
 
     #[test]
+    fn desktop_apps_are_recognised() {
+        let t = json!({"title": "Desktop (xfce)", "id": "x", "runner": {"type": "docker"}});
+        let (a, b) = (desktop_app(&t, "A", false), desktop_app(&t, "B", true));
+        assert_ne!(a["id"], b["id"]);
+        assert!(is_desktop_app(&a) && is_desktop_app(&b) && !is_desktop_app(&t));
+    }
+
+    #[test]
     fn env_is_replaced() {
         let mut env = vec![
             json!("RUN_SWAY=true"),
@@ -610,15 +683,12 @@ mod tests {
     #[test]
     fn network_is_set_and_removed() {
         let mut r = json!({"type": "docker", "base_create_json": "{\n  \"HostConfig\": {\"IpcMode\": \"host\"}\n}\n\\\n"});
-        apply_network(&mut r, "woof-lan", Some("02:00:00:00:00:01")).unwrap();
+        apply_network(&mut r, "ns:/proc/1/ns/net").unwrap();
         let c: Value = serde_json::from_str(r["base_create_json"].as_str().unwrap()).unwrap();
-        assert_eq!(c["HostConfig"]["NetworkMode"], "woof-lan");
+        assert_eq!(c["HostConfig"]["NetworkMode"], "ns:/proc/1/ns/net");
         assert_eq!(c["HostConfig"]["IpcMode"], "host");
-        assert_eq!(
-            c["NetworkingConfig"]["EndpointsConfig"]["woof-lan"]["MacAddress"],
-            "02:00:00:00:00:01"
-        );
-        apply_network(&mut r, "podman", None).unwrap();
+        assert!(c.get("NetworkingConfig").is_none());
+        apply_network(&mut r, "podman").unwrap();
         let c: Value = serde_json::from_str(r["base_create_json"].as_str().unwrap()).unwrap();
         assert!(c["HostConfig"].get("NetworkMode").is_none());
         assert!(c.get("NetworkingConfig").is_none());

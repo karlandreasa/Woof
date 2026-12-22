@@ -26,10 +26,14 @@ USB-SSD och startar på vilken dator som helst, eller i en Proxmox-VM med eget g
   eller per USB-port. Rör musen eller tryck på en tangent så lyser enheten.
 - **Ljud** till skärmens HDMI/DP-ljud (eller valfri utgång) per plats.
 - **Handkontroller** per plats (emuleras som Xbox-kontroller).
-- **Hemkatalogen sparas** per plats.
+- **Användare**: välj vems hemkatalog som används per plats och per Moonlight-klient. Samma
+  användare på en plats och i Moonlight ger samma skrivbord.
+- **XFCE eller KDE Plasma** per plats, med Steam inbyggt i båda. Byt när du vill, filer och spel följer med.
+- **AirPlay-mottagare** per plats (på kabel) och valbar mikrofon.
+- **Den som spelar går före** i processor och disk (Nvidia).
 - **Svenska som standard** (tangentbord och språk), gäller alla skrivbord.
-- **Moonlight**: parning med PIN i webbgränssnittet; "Skrivbord" och "Steam Big Picture"
-  finns färdiga; appar läggs till och tas bort i webbgränssnittet.
+- **Moonlight**: parning med PIN i webbgränssnittet; "Skrivbord" öppnar användarens skrivbord
+  och "Steam Big Picture" samma skrivbord med Big Picture ovanpå; fler appar läggs till och tas bort i webbgränssnittet.
 - **Eget nätverk**: på kabel får varje skrivbord egen MAC- och IP-adress (LAN-spel, skrivare,
   mDNS) och kan prata med värden. På wifi delar skrivborden värdens adress (NAT).
 - **Ström**: skärmen släcks efter en stunds inaktivitet och tänds vid inmatning; valbart
@@ -37,6 +41,7 @@ USB-SSD och startar på vilken dator som helst, eller i en Proxmox-VM med eget g
 - **Uppdateringar** av system, Woof, Wolf och skrivbord, automatiskt nattetid (bara när ingen
   använder datorn) eller med knappar i webbgränssnittet.
 - **Dedup och komprimering** (btrfs + bees): samma spel på flera platser tar plats en gång.
+  Körs bara när ingen använder datorn.
 - **Ctrl+Alt+Del** öppnar aktivitetshanteraren; två gånger inom 5 s startar om bara den platsen.
 
 ## Så fungerar det
@@ -44,7 +49,7 @@ USB-SSD och startar på vilken dator som helst, eller i en Proxmox-VM med eget g
 ```
  Skärm 1                 Skärm 2                         Moonlight-klienter
  ┌──────────────┐        ┌──────────────┐              ┌──────────────────────┐
- │ lokal visning│        │ lokal visning│              │ Wolf UI → "Woof: …"  │
+ │ lokal visning│        │ lokal visning│              │ Skrivbord/Big Picture│
  └──────▲───────┘        └──────▲───────┘              └──────────▲───────────┘
         │ okodad bild (unixfd)  │                                 │ video
  ┌──────┴───────────────────────┴─────────────────────────────────┴───────────┐
@@ -67,9 +72,9 @@ om utan att skrivborden stängs.
 | `woof-sway` | Värdens Sway, osynlig: visar bara platserna i helskärm. |
 | `woof-prepare` | Anpassar Wolf till datorns grafikkort (Nvidia/AMD/Intel) vid varje start. |
 | `woof-network` | Egen IP per skrivbord på kabel, NAT på wifi, Wake-on-LAN. |
-| `wolf` | Wolf, oförändrad, som Podman Quadlet. |
+| `wolf` | Wolf som Podman Quadlet: `woof-wolf`, Wolf stable med en rättning av bilddelen (`apps/wolf`). |
 | `woof-seatd` | Rust (`seatd/`): platser, enheter, ljud, ström, uppdateringar, dedup och webbgränssnittet. |
-| `woof-xfce`, `woof-steam` | Games on Whales XFCE/Steam + språk + aktivitetshanterare + Alt+Tab i Big Picture (`apps/`). |
+| `woof-xfce`, `woof-kde` | Skrivborden (`apps/`): Games on Whales XFCE + språk, Steam, eget ljud och utseende. KDE bygger på `woof-xfce`. |
 
 ## 1. Bygga
 
@@ -78,11 +83,11 @@ GitHub Actions bygger allt vid push till `main`:
 | Arbetsflöde | Bygger | Tid |
 |---|---|---|
 | *Build container image* | `ghcr.io/karlandreasa/woof` (hela systemet) | lång |
-| *Build app images* | `woof-xfce`, `woof-steam` (bara när `apps/` ändras) | medel |
+| *Build app images* | `woof-xfce`, `woof-kde`, `woof-wolf` (bara när `apps/` ändras) | medel |
 | *Build testpaket* | `woof-seatd` + skript och systemfiler, som release `testpaket` (när `seatd/` eller `system_files/` ändras) | några minuter |
 | *Build disk images* (manuellt) | qcow2 och installations-ISO | lång |
 
-**Kontrollera att paketen `woof`, `woof-xfce` och `woof-steam` är publika** (GitHub →
+**Kontrollera att paketen `woof`, `woof-xfce`, `woof-kde` och `woof-wolf` är publika** (GitHub →
 profilen → *Packages* → paketet → *Package settings* → *Change visibility*).
 
 *Valfritt:* signering. `cosign generate-key-pair`, lägg `cosign.pub` i repot och `cosign.key`
@@ -162,9 +167,10 @@ på den lokala visningen, ser hur många Moonlight-klienter som är anslutna och
 
 ### Moonlight
 - **Para:** lägg till datorn i Moonlight; PIN-rutan dyker upp i webbgränssnittet under *Moonlight*.
-- **Hoppa in i en plats:** öppna **Wolf UI** i Moonlight och välj **Woof: platsnamn**
-  (ange platsens PIN om den har en).
-- **Eget skrivbord:** appen "Skrivbord" ger ett separat skrivbord bara för den klienten.
+- **Välj användare:** under *Parade klienter*. Utan val öppnas admin-platsens skrivbord. En
+  användare utan plats får ett eget skrivbord, som startar när klienten ansluter.
+- **Öppna:** *Skrivbord*, eller *Steam Big Picture* för Big Picture ovanpå skrivbordet.
+  Skrivbord med PIN öppnas inte via Moonlight.
 
 ### Kortkommandon
 
@@ -174,9 +180,6 @@ på den lokala visningen, ser hur många Moonlight-klienter som är anslutna och
 | Lokala skrivbord | Ctrl+Alt+Del två gånger (inom 5 s) | Starta om just den platsens skrivbord |
 | Lokala skrivbord | Ctrl+Alt+F2 / Ctrl+Alt+F1 | Textkonsol / tillbaka |
 | XFCE | Ctrl+Shift+Esc | Aktivitetshanteraren |
-| Steam Big Picture | Alt+Tab, Alt+Shift+Tab | Byt fönster |
-| Steam Big Picture | Ctrl+Shift+Esc | Aktivitetshanteraren |
-| Steam Big Picture | Alt+F4 | Stäng aktivt fönster |
 
 ### Ström
 *Inställningar → Skärmar och viloläge*: skärmsläckning (standard 15 min) och viloläge
@@ -253,4 +256,4 @@ sudo bootc status
   [inputtino](https://github.com/games-on-whales/inputtino)
 
 ---
-SERVAND.se · support@servand.se
+SERVAND.se

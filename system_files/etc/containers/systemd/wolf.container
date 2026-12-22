@@ -22,7 +22,8 @@ EnvironmentFile=-/run/woof/wolf-devices.env
 AutoUpdate=registry
 ContainerName=%p
 HostName=%p
-Image=ghcr.io/games-on-whales/wolf:stable
+# Wolf stable med en rättning som hindrar en krasch, se apps/wolf/Containerfile.
+Image=ghcr.io/karlandreasa/woof-wolf:latest
 Network=host
 SecurityLabelDisable=true
 PodmanArgs=--ipc=host --device-cgroup-rule "c 13:* rmw"

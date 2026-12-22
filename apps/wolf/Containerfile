@@ -1,0 +1,28 @@
+# Byggs med apps/ som kontext: podman build -f apps/wolf/Containerfile apps
+#
+# Wolf stable med en enda ändring: videodelen (gst-wayland-display) byggs om med rättningen av
+# CUDA-kontexten, som annars släpps en gång för mycket och kraschar hela Wolf när ett skrivbord
+# startas om. Rättningen är utvecklarnas egen (gst-wayland-display 72922fe), men den finns inte
+# i Wolf stable. När den gör det: ta bort den här avbildningen och peka wolf.container på
+# ghcr.io/games-on-whales/wolf:stable igen.
+#
+# Allt är låst till versionerna som hör ihop: BASE_IMAGE byggdes med WAYLAND_DISPLAY_REV och
+# GStreamer 1.26.7 (se docker/wolf.Dockerfile i Wolf). Byt alla tre samtidigt.
+ARG BASE_IMAGE=ghcr.io/games-on-whales/wolf@sha256:1e90e85a0527ea399e239efc9a1331d7fd702045c8540ec8cf0c816fdf090aa8
+ARG GSTREAMER_IMAGE=ghcr.io/games-on-whales/gstreamer:1.26.7
+
+FROM ${GSTREAMER_IMAGE} AS bygg
+ARG WAYLAND_DISPLAY_REV=016b4fc
+RUN dnf install -y rust cargo git clang gcc-c++ pkg-config wayland-devel libinput-devel \
+    libxkbcommon-devel mesa-libgbm-devel systemd-devel libdrm-devel pciutils-devel glib2-devel \
+    mesa-libEGL-devel mesa-libGLES-devel libglvnd-devel && dnf clean all
+COPY wolf/cuda-kontext.patch /tmp/cuda-kontext.patch
+RUN git clone https://github.com/games-on-whales/gst-wayland-display /src \
+    && cd /src && git checkout "${WAYLAND_DISPLAY_REV}" \
+    && git apply /tmp/cuda-kontext.patch \
+    && cargo build --release --locked --workspace --features cuda \
+    && strip target/release/libgstwaylanddisplaysrc.so
+
+FROM ${BASE_IMAGE}
+COPY --from=bygg /src/target/release/libgstwaylanddisplaysrc.so \
+    /usr/local/lib/x86_64-linux-gnu/gstreamer-1.0/libgstwaylanddisplaysrc.so

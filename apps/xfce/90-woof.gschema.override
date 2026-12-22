@@ -1,0 +1,6 @@
+[org.gnome.software]
+install-bundles-system-wide=false
+
+# Mörkt läge även i GNOME-program, som inte följer XFCE:s tema.
+[org.gnome.desktop.interface]
+color-scheme='prefer-dark'
