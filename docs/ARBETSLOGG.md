@@ -377,6 +377,25 @@ inställningar; 6 behövs för att välja kort och varna. 16 visas där drivruti
 19. Ta en skärm med kortkommando (t.ex. Super+Ctrl+siffra).
 20. Webbkamera per plats.
 21. Frysa oanvända platser (`podman pause`).
+22. **Variabel uppdateringsfrekvens (VRR), lokalt och via Moonlight** (idé, utredd 2026-12-22,
+    inget ändrat):
+    - *Hindret:* Wolfs bildyta (gst-wayland-display, `comp/mod.rs`, `Command::Buffer`)
+      renderar en ny bild för varje begäran, tidigast en bildtid efter förra (`frame_interval`
+      av lobbyns fps), även utan ny skada (`damage`). Spelens frame callbacks skickas bara då.
+      Resultat: fast takt = platsens Hz, upprepade bilder när spelet är långsammare. Samma i
+      Wolf stable (016b4fc) och i senaste main.
+    - *Ändring som behövs (i `woof-wolf`):* vid begäran utan ny skada vänta på nästa commit från
+      ett fönster (eller pekarrörelse), men högst t.ex. 1/30 s (upprepa då bilden så att
+      strömmen inte svälter) och tidigast en bildtid vid maxtakten. Tidsstämplarna är redan
+      verkliga (`do_timestamp`), så nedströms klarar variabel takt.
+    - *Moonlight:* hårdvarukodarna (nvcodec, va, qsv, vulkan) har ingen `videorate`, bara
+      mjukvarukodarna (x264/x265) tvingar fast takt. Wolfs video-RTP har tidsstämpel 0, så
+      klienten visar bilder när de kommer (med V-Sync/frame pacing av i Moonlight följer en
+      VRR-skärm med). Ev. förbättring: riktiga RTP-tidsstämplar.
+    - *Lokalt:* Woofs visning visar redan varje bild direkt (`sync=false`); behövs
+      `adaptive_sync on` för skärmen i Sway (val i webbgränssnittet).
+    - Inget arbete om VRR hittat uppströms (Wolf, gst-wayland-display).
+    - KDE eller XFCE spelar ingen roll: skrivbordet kör inuti Wolfs bildyta, som sätter takten.
 
 ### Gjort från tidigare listor
 
@@ -426,3 +445,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Lösningar valda för kända fel 8–13 (8: återanslutning räcker, 9: storleksbyte i Wolf med val per plats, 10: visning med Wolfs GStreamer, 11: /dev/fuse, 12: rullning, 13: en AirPlay-plats på wifi). |
 | 2026-12-22 | Beställt: vibration via Moonlight (7b) och lokala handkontroller direkt in i skrivbordet (7c). |
 | 2026-12-22 | Att-göra-listan ordnad i steg (grundprov, snabba vinster, Wolf, enheter, grafikkort). Paus: Andreas har inte tillgång till datorn. |
+| 2026-12-22 | VRR utredd (Wolfs bildyta renderar i fast takt; ändring i woof-wolf behövs), lagd som idé 22. |
