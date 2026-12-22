@@ -26,15 +26,16 @@ USB-SSD och startar på vilken dator som helst, eller i en Proxmox-VM med eget g
   eller per USB-port. Rör musen eller tryck på en tangent så lyser enheten.
 - **Ljud** till skärmens HDMI/DP-ljud (eller valfri utgång) per plats.
 - **Handkontroller** per plats (emuleras som Xbox-kontroller).
-- **Användare**: välj vems hemkatalog som används per plats och per Moonlight-klient. Samma
-  användare på en plats och i Moonlight ger samma skrivbord.
-- **XFCE eller KDE Plasma** per plats, med Steam inbyggt i båda. Byt när du vill, filer och spel följer med.
+- **Användare** med egna filer, eget Steam och eget skrivbord. Logga in som vem som helst från en
+  Moonlight-klient, med sifferkod, lösenord eller ingetdera. Samma användare på en plats och i
+  Moonlight ger samma skrivbord.
+- **XFCE eller KDE Plasma** per användare, med Steam inbyggt i båda. Byt när du vill, filer och spel följer med.
 - **AirPlay-mottagare** per plats (på wifi en plats i taget) och valbar mikrofon.
 - **AirPlay-högtalare** (t.ex. Sonos) kan väljas som platsens ljudutgång, men väljs aldrig automatiskt.
 - **Den som spelar går före** i processor och disk (Nvidia).
 - **Svenska som standard** (tangentbord och språk), gäller alla skrivbord.
-- **Moonlight**: parning med PIN i webbgränssnittet; "Skrivbord" öppnar användarens skrivbord
-  och "Steam Big Picture" samma skrivbord med Big Picture ovanpå; fler appar läggs till och tas bort i webbgränssnittet.
+- **Moonlight**: parning med PIN i webbgränssnittet; "Logga in" leder till användarens
+  skrivbord (KDE, XFCE eller Steam Big Picture); fler appar läggs till och tas bort i webbgränssnittet.
 - **Eget nätverk**: på kabel får varje skrivbord egen MAC- och IP-adress (LAN-spel, skrivare,
   mDNS) och kan prata med värden. På wifi delar skrivborden värdens adress (NAT).
 - **Ström**: skärmen släcks efter en stunds inaktivitet och tänds vid inmatning; valbart
@@ -162,16 +163,24 @@ Följ förloppet: `journalctl -fu woof-prepare -u woof-network -u wolf -u woof-s
 ## 4. Använda
 
 ### Platser
-*Platser* → *+ Ny plats*: skärm, upplösning, app, ljud, PIN och om den ska visas lokalt vid
+*Platser* → *+ Ny plats*: användare, skärm, upplösning, ljud och om den ska visas lokalt vid
 start → *Spara*. Koppla tangentbord och mus under *Enheter*. Under *Just nu* slår du av och
 på den lokala visningen, ser hur många Moonlight-klienter som är anslutna och kan koppla från dem.
 
+### Användare
+*Användare* → *+ Ny användare*: namn, skrivbord och inloggning (*Sifferkod*, *Lösenord* eller
+*Ingen*). Sifferkoden kan skrivas som ett ord: "woof" blir 9663, som på en telefon. Ett namnbyte
+flyttar inga filer. *Ta bort…* raderar användaren och alla filer för alltid.
+Fysiska platser frågar inte efter koden.
+
 ### Moonlight
 - **Para:** lägg till datorn i Moonlight; PIN-rutan dyker upp i webbgränssnittet under *Moonlight*.
-- **Välj användare:** under *Parade klienter*. Utan val öppnas admin-platsens skrivbord. En
-  användare utan plats får ett eget skrivbord, som startar när klienten ansluter.
-- **Öppna:** *Skrivbord*, eller *Steam Big Picture* för Big Picture ovanpå skrivbordet.
-  Skrivbord med PIN öppnas inte via Moonlight.
+- **Logga in:** välj *Logga in* i Moonlight, sedan användare och kod. Allt går att styra med
+  tangentbord, mus, pekskärm och handkontroll. Körs inget skrivbord väljer du KDE, XFCE eller Steam Big Picture.
+- **Koppla från** i Moonlight: skrivbordet fortsätter, nästa anslutning får logga in igen.
+  **Logga ut** i startmenyn stänger skrivbordet.
+- **Fem fel** i rad ger väntetid, som växer för varje nytt fel.
+- **Automatisk inloggning** väljs per klient under *Parade klienter*. Den hoppar över koden.
 
 ### Kortkommandon
 
@@ -225,7 +234,6 @@ mot Wolfs API, visarens bildformat, lobby-anslutningen och nätverket.
 - **En skärm per plats.** Utökat skrivbord över flera skärmar kräver ändringar i Wolf (fas 2).
 - **Den lokala visningen** har en egen liten tom Wolf-compositor i bakgrunden (för sessionen
   som ansluts till lobbyn). Det kostar lite.
-- **Moonlight-appen "Skrivbord"** får en ny MAC-adress (och IP) varje gång; platserna har fasta.
 - **Ändrat tangentbord/språk** gäller nya skrivbord; starta om platserna för att ändra de som körs.
 - **Viloläge** avbryter pågående nedladdningar (t.ex. i Steam). Hibernation stöds inte.
 - **Dedup** kräver att disken installerats med btrfs (installationsskriptet och qcow2 gör det;

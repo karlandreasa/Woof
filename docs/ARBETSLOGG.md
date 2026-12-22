@@ -355,14 +355,34 @@ Woofs egna mottagare göms i listan, annars kan en plats spela till sig själv.
       skrivbordet efteråt (samma väg som idag från väntebilden). Kontrollera särskilt att en
       återupptagen Moonlight-session inte går förbi inloggningen.
 
-**Prov 2026-12-22 (VM:en, simulerad klient, koden ligger inte i repot):** hela kedjan fungerar i
-dagens Wolf: Moonlight-val → inloggningsskärm (GTK 4 i Python, i `woof-xfce`) → kod → val → nytt
-skrivbord. Framme efter ca 1 s. Ny anslutning möts av inloggningen medan skrivbordet lever vidare.
-- Wolf ger appens container namnet `<runner>_<session-id>`. Servern får reda på vem som frågar
-  genom socketens process-id → cgroup → containernamn, så klienten kan inte uppge fel session.
-- Wolfs bildyta bryr sig inte om helskärm: fönstret får sin storlek från `GAMESCOPE_WIDTH/HEIGHT`.
-- Inte provat: riktig Moonlight, handkontroll, pekskärm, KDE och Big Picture via inloggningen,
-  lösenord med skärmtangentbord.
+**Gjort 2026-12-22 (24 och 25).** Så är det byggt:
+- `[[user]]` i `seats.toml`: `id` (fast, hemmappen är `woof-<id>`), `name`, `app`, `login`
+  (`none`/`digits`/`password`), `salt`, `hash` (PBKDF2, `seatd/src/secret.rs`). Filen är läsbar bara
+  för root. Platsens `user` och klientens `user` (automatisk inloggning) är användar-id.
+- **Äldre inställningar** flyttas vid första starten (`Config::migrate`): varje hemmapp som används
+  blir en användare med samma id, platsens app och PIN följer med. Den gamla filen sparas som
+  `seats.toml.fore-anvandare`. Klienternas gamla användarval nollställs: de får logga in.
+  *Obs:* en äldre systemversion kan inte läsa den nya filen. Backas systemet ett steg måste den
+  sparade filen läggas tillbaka.
+- **Inloggningen:** `seatd/src/login.rs` (tjänst på `/run/woof/login/login.sock`) och
+  `seatd/login/woof-login.py` (GTK 4, inbäddad i woof-seatd, körs i `woof-xfce` med namnet
+  `WoofLogin_<session>`). Vem som frågar avgörs av socketens process-id → cgroup → containernamn,
+  så en klient kan inte uppge fel session. Rätt kod gäller i två minuter, för ett skrivbord.
+- Skrivbord som bara finns i Moonlight (`moonlight-<id>`) startas inte om av sig själva: när
+  användaren loggar ut hamnar klienten på inloggningen igen. De startas inte heller efter en
+  omstart av datorn, förrän någon loggar in.
+- **Borttagning:** mappen byter namn till `.borttagen-…` och raderas i bakgrunden, även om
+  woof-seatd startas om under tiden. Vägrar om skrivbordet fortfarande körs.
+- Fallgropar: Wolfs bildyta bryr sig inte om helskärm (fönstret får sin storlek från
+  `GAMESCOPE_WIDTH/HEIGHT`); avbildningens start kör `chmod` på `startup.sh`, som därför inte kan
+  monteras skrivskyddad.
+- **Provat** på VM:en med simulerad klient: rätt och fel kod, lösenord, KDE, XFCE, Big Picture
+  (Steam startar; en ny användare får först Steams egen uppdatering), utloggning ur båda
+  skrivborden, paus och ny anslutning, automatisk inloggning, borttagning medan skrivbordet körs.
+  Webbsidan i Chromium. Flytten av de riktiga platserna utan att skrivborden stängdes.
+- **Inte provat:** riktig Moonlight, handkontroll, pekskärm och mus på inloggningen,
+  skärmtangentbordets knappar, återupptagen session i riktig Moonlight.
+- **Kvar:** inloggning på fysiska platser (Andreas vill ha det, men senare).
 
 26. **Fel i Wolf: frånkoppling från ett skrivbord skadar Wolf** (hittat och rättat 2026-12-22,
     `apps/wolf/frankoppling.patch`).
@@ -382,6 +402,11 @@ skrivbord. Framme efter ca 1 s. Ny anslutning möts av inloggningen medan skrivb
   så grunden till steg 3 finns. Nya ändringar i Wolf läggs som egna patchar.
 - woof-seatd ger upp en plats efter fem omstarter och räknaren nollställs inte när Wolf startas om
   för hand. Vid prov: starta om woof-seatd.
+
+27. **Wolf behåller ca 4 MB grafikminne per anslutning** (hittat 2026-12-22, inte rättat). Mätt med
+    simulerad klient som loggar in och kopplar från: 349 → 373 MB på sex varv; 702 → 959 MB totalt
+    på 40 varv. Vanligt minne växer knappt. Släpps när Wolf startas om. Nästa: mät bildytan,
+    kodningen och bytet till skrivbordet var för sig.
 
 ### Steg 2: VRR (Wolfs bildyta, patch i `woof-wolf`)
 Viktigast av Andreas önskemål och billigast att bygga: bildytan patchas på samma sätt som
@@ -558,3 +583,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Steg 0 gjort (omstart med 84d4f00). Steg 1 infört (12, 2, 13), ljud och riktigt wifi återstår att prova. Beställt: användare och inloggningsskärm i Moonlight (steg 1b, 24 och 25). |
 | 2026-12-22 | Inloggningsskärmen provad med simulerad klient: fungerar. Fel i Wolf vid frånkoppling från ett skrivbord hittat och avgränsat (26). |
 | 2026-12-22 | Wolf byggs från källkod; felet vid frånkoppling rättat (26), 48 av 48 varv utan fel. |
+| 2026-12-22 | Användare i webbgränssnittet och inloggning i Moonlight (24, 25). Provat med simulerad klient på VM:en. |

@@ -384,47 +384,20 @@ pub fn app_id(name: &str) -> String {
 /// Bildrutorna stannar i grafikkortets minne hela vägen (Nvidia).
 pub const BUFFER_CAPS: &str = "video/x-raw(memory:CUDAMemory)";
 
+/// Kommentar i äldre versioners val ("Skrivbord" och "Steam Big Picture").
 const SEAT_MARK: &str = "#woof-plats:";
-/// Väntar tills Wolf stoppar appen eller själv försvinner. Processen ärver Wolfs öppna
-/// portar: utan att stänga dem kan Wolf inte starta igen efter en krasch.
-const SEAT_WAIT: &str = "for f in /proc/self/fd/*; do n=${f##*/}; [ $n -gt 2 ] && eval exec $n'>&-'; done; while kill -0 $PPID; do sleep 2; done";
 
-/// Moonlight-valet som öppnar klientens skrivbord. Det kör inget eget: woof-seatd ansluter
-/// klienten till rätt skrivbord när den kommer. Kommentaren i kommandot gör att appen känns igen,
-/// även efter att Wolf startats om och gett den ett nytt id. `big_picture`: valet som även öppnar
-/// Steam Big Picture.
-pub fn desktop_app(template: &Value, title: &str, big_picture: bool) -> Value {
-    let what = if big_picture {
-        "bigpicture"
-    } else {
-        "skrivbord"
-    };
-    let mut app = template.clone();
-    app["title"] = json!(title);
-    app["id"] = json!(desktop_app_id(big_picture));
-    // Samma slags minne som skrivborden: annars bryts strömmen när Wolf byter från klientens
-    // svarta väntebild till skrivbordet.
-    app["video_producer_buffer_caps"] = json!(BUFFER_CAPS);
-    app["runner"] = json!({
-        "type": "process",
-        "run_cmd": format!("bash -c \"{SEAT_WAIT} {SEAT_MARK}{what}\""),
-    });
-    app
+pub fn login_app_id() -> String {
+    app_id("woof/logga-in")
 }
 
-pub fn desktop_app_id(big_picture: bool) -> String {
-    app_id(if big_picture {
-        "woof/bigpicture"
-    } else {
-        "woof/skrivbord"
-    })
-}
-
-/// Är appen ett av Woofs val som öppnar klientens skrivbord (även från äldre versioner)?
-pub fn is_desktop_app(app: &Value) -> bool {
-    app["runner"]["run_cmd"]
-        .as_str()
-        .is_some_and(|c| c.contains(SEAT_MARK))
+/// Är appen Woofs val i Moonlight (även från äldre versioner)? Känns igen på innehållet: när Wolf
+/// startats om har den fått ett nytt id.
+pub fn is_login_app(app: &Value) -> bool {
+    app["runner"]["name"] == crate::login::RUNNER
+        || app["runner"]["run_cmd"]
+            .as_str()
+            .is_some_and(|c| c.contains(SEAT_MARK))
 }
 
 /// Byter ut språk/tangentbord i en lista med miljövariabler.
@@ -652,11 +625,14 @@ mod tests {
     }
 
     #[test]
-    fn desktop_apps_are_recognised() {
-        let t = json!({"title": "Desktop (xfce)", "id": "x", "runner": {"type": "docker"}});
-        let (a, b) = (desktop_app(&t, "A", false), desktop_app(&t, "B", true));
-        assert_ne!(a["id"], b["id"]);
-        assert!(is_desktop_app(&a) && is_desktop_app(&b) && !is_desktop_app(&t));
+    fn login_app_is_recognised() {
+        let other =
+            json!({"title": "Desktop (xfce)", "runner": {"type": "docker", "name": "WolfXFCE"}});
+        let new = json!({"runner": {"type": "docker", "name": crate::login::RUNNER}});
+        let old = json!({"runner": {"type": "process", "run_cmd": "bash -c \"x #woof-plats:skrivbord\""}});
+        assert!(is_login_app(&new) && is_login_app(&old) && !is_login_app(&other));
+        // Wolf kräver att id är ett tal som ryms i en int.
+        assert!(login_app_id().parse::<i32>().is_ok());
     }
 
     #[test]

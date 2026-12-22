@@ -7,5 +7,7 @@ key() { echo "$1" | tr '/:' '__'; }
 case "$1 $2" in
   "image exists") [[ -e "$dir/$(key "$3")" ]] ;;
   "pull --quiet") sleep 3; touch "$dir/$(key "$3")"; echo sha256:abc ;;
+  # Containern som ringer inloggningstjänsten (se login_ask i run-integration.sh).
+  "inspect -f") cat "$dir/login-name" ;;
   *) exit 0 ;;
 esac

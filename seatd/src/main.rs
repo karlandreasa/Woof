@@ -11,10 +11,12 @@ mod config;
 mod daemon;
 mod input;
 mod keymap;
+mod login;
 mod mic;
 mod packets;
 mod priority;
 mod seatnet;
+mod secret;
 mod sound;
 mod sway;
 mod system;
@@ -110,10 +112,17 @@ fn list(cfg_path: &str) -> Result<()> {
 }
 
 fn run(cfg_path: &str) -> Result<()> {
-    let cfg = Config::load(Path::new(cfg_path))?;
-    if !Path::new(cfg_path).exists() {
-        cfg.save(Path::new(cfg_path))
-            .context("kunde inte skapa konfigurationsfilen")?;
+    let path = Path::new(cfg_path);
+    let old = std::fs::read_to_string(path).ok();
+    let cfg = Config::load(path)?;
+    // Ny fil, eller en från innan det fanns användare (den gamla sparas bredvid).
+    if !old.as_deref().is_some_and(config::has_users) {
+        if old.is_some() {
+            std::fs::copy(path, path.with_extension("toml.fore-anvandare"))
+                .context("kunde inte spara den gamla konfigurationen")?;
+        }
+        cfg.save(path)
+            .context("kunde inte skriva konfigurationsfilen")?;
     }
     let stop = Arc::new(AtomicBool::new(false));
     {
@@ -133,6 +142,8 @@ fn run(cfg_path: &str) -> Result<()> {
             "updates": {}, "clients": [], "pending_pairings": [], "dedup_status": "",
         }),
         commands: vec![],
+        login: Default::default(),
+        sizes: Default::default(),
     }));
     if let Err(e) = web::spawn(shared.clone()) {
         log::error!("webbgränssnittet kunde inte starta: {e:#}");

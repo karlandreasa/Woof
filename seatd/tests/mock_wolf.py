@@ -63,6 +63,7 @@ def handle(c):
     elif path == "/api/v1/profiles":
         resp["profiles"] = [{"id": "moonlight-profile-id", "apps": MOON}, {"id": "user", "apps": [XFCE, STEAM]}]
     elif path == "/api/v1/apps/add":
+        log("APP-ADD", j["title"])
         MOON.append(j)
     elif path == "/api/v1/apps/delete":
         MOON[:] = [a for a in MOON if a["id"] != j["id"]]
@@ -87,7 +88,7 @@ def handle(c):
         threading.Thread(target=create, daemon=True).start()
         SESSIONS.add(j["session_id"])
     elif path == "/api/v1/sessions":
-        resp["sessions"] = [{"client_id": s, "app_id": APPS.get(s)} for s in SESSIONS]
+        resp["sessions"] = [{"client_id": s, "app_id": APPS.get(s), "video_width": 1600, "video_height": 900, "video_refresh_rate": 60} for s in SESSIONS]
     elif path == "/api/v1/sessions/stop":
         SESSIONS.discard(j["session_id"])
     elif path == "/api/v1/sessions/input":
@@ -126,6 +127,10 @@ def handle(c):
         title = path.rsplit("/", 1)[1].replace("%20", " ")
         APPS["777"] = next(a["id"] for a in MOON if a["title"] == title)
         SESSIONS.add("777")
+    elif path.startswith("/mock/logout/"):
+        # Någon loggar ut i skrivbordet: containern avslutas och lobbyn försvinner.
+        for k in [k for k, v in LOBBIES.items() if v["name"] == path.rsplit("/", 1)[1].replace("%20", " ")]:
+            LOBBIES.pop(k)
     elif path == "/mock/moonlight":
         lid = list(LOBBIES)[0]
         LOBBIES[lid]["conn"].append("999")

@@ -3,7 +3,8 @@
 //! Inloggning: standard "admin" / "JesusRules!", ändras i webbgränssnittet.
 
 use crate::config::{
-    ClientConfig, DesktopConfig, PowerConfig, SeatConfig, StorageConfig, UpdateConfig,
+    ClientConfig, DesktopConfig, LoginKind, PowerConfig, SeatConfig, StorageConfig, UpdateConfig,
+    UserConfig,
 };
 use crate::daemon::{Shared, WebCommand};
 use anyhow::{Context, Result};
@@ -173,6 +174,32 @@ struct SshRequest {
     keys: String,
 }
 
+/// Skapar (utan id) eller ändrar en användare.
+#[derive(Deserialize)]
+struct UserRequest {
+    #[serde(default)]
+    id: String,
+    name: String,
+    #[serde(default)]
+    app: String,
+    login: LoginKind,
+    /// Ny kod eller nytt lösenord. Tomt = behåll.
+    #[serde(default)]
+    code: String,
+}
+
+#[derive(Deserialize)]
+struct UserDeleteRequest {
+    id: String,
+    /// Namnet, som bekräftelse.
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct IdRequest {
+    id: String,
+}
+
 #[derive(Deserialize)]
 struct NameRequest {
     name: String,
@@ -195,6 +222,52 @@ struct AuthRequest {
     current: String,
     user: String,
     password: String,
+}
+
+/// Användarna som de visas i gränssnittet (utan hash).
+fn users(s: &Shared) -> Value {
+    let seats = s.view["seats"].as_array();
+    s.cfg
+        .users
+        .iter()
+        .map(|u| {
+            let seat = s.cfg.seats.iter().find(|x| x.user() == u.id);
+            let running = seats.is_some_and(|a| {
+                a.iter()
+                    .any(|x| x["user"] == u.id.as_str() && x["running"] == json!(true))
+            });
+            json!({
+                "id": u.id, "name": u.name, "app": u.app, "login": u.login,
+                "seat": seat.map(|x| &x.name), "running": running, "size": s.sizes.get(&u.id),
+            })
+        })
+        .collect()
+}
+
+/// Räknar en hemmapps storlek i bakgrunden (kan ta en stund med många spel).
+fn measure(shared: &Arc<Mutex<Shared>>, s: &mut Shared, id: &str) -> Result<()> {
+    anyhow::ensure!(s.cfg.user(id).is_some(), "okänd användare");
+    if s.sizes.get(id) == Some(&None) {
+        return Ok(());
+    }
+    s.sizes.insert(id.into(), None);
+    let home = s.cfg.homes().join(crate::wolf::seat_folder(id));
+    let (shared, id) = (shared.clone(), id.to_string());
+    std::thread::spawn(move || {
+        let bytes = std::process::Command::new("du")
+            .arg("-sxk")
+            .arg(&home)
+            .output()
+            .ok()
+            .and_then(|o| {
+                let text = String::from_utf8_lossy(&o.stdout).to_string();
+                let kb: u64 = text.split_whitespace().next()?.parse().ok()?;
+                Some(kb * 1024)
+            })
+            .unwrap_or(0);
+        shared.lock().unwrap().sizes.insert(id, Some(bytes));
+    });
+    Ok(())
 }
 
 fn ok() -> Result<Reply> {
@@ -220,18 +293,75 @@ fn handle(
         ("GET", "/api/state") => {
             let mut v = s.view.clone();
             v["config_seats"] = json!(s.cfg.seats);
+            v["users"] = users(&s);
             let a = auth.lock().unwrap();
             v["auth_user"] = json!(a.user);
             v["default_password"] = json!(a.is_default());
             Ok(Reply::Json(v))
         }
         ("POST", "/api/seats") => {
-            let seats: Vec<SeatConfig> = serde_json::from_str(body).context("ogiltiga platser")?;
+            let mut seats: Vec<SeatConfig> =
+                serde_json::from_str(body).context("ogiltiga platser")?;
+            for seat in &mut seats {
+                // Hör till användaren numera (kan komma från en gammal sida i webbläsaren).
+                seat.app = None;
+                seat.pin.clear();
+            }
             s.update_cfg(|c| {
                 c.seats = seats;
                 Ok(())
             })?;
             ok()
+        }
+        ("POST", "/api/user/save") => {
+            let r: UserRequest = serde_json::from_str(body).context("ogiltig användare")?;
+            s.update_cfg(|c| {
+                let id = if r.id.is_empty() {
+                    let id = c.free_user_id(&r.name);
+                    c.users.push(UserConfig {
+                        id: id.clone(),
+                        ..Default::default()
+                    });
+                    id
+                } else {
+                    r.id.clone()
+                };
+                let u = c
+                    .users
+                    .iter_mut()
+                    .find(|u| u.id == id)
+                    .context("okänd användare")?;
+                u.name = r.name.trim().into();
+                u.app = r.app.clone();
+                u.set_login(r.login, &r.code)
+            })?;
+            ok()
+        }
+        ("POST", "/api/user/size") => {
+            let r: IdRequest = serde_json::from_str(body)?;
+            measure(shared, &mut s, &r.id)?;
+            ok()
+        }
+        ("POST", "/api/user/delete") => {
+            let r: UserDeleteRequest = serde_json::from_str(body)?;
+            s.update_cfg(|c| {
+                let u = c.user(&r.id).context("okänd användare")?;
+                anyhow::ensure!(u.name == r.name.trim(), "namnet stämmer inte");
+                if let Some(seat) = c.seats.iter().find(|x| x.user() == r.id) {
+                    anyhow::bail!(
+                        "användaren används på {}. Välj en annan där först",
+                        seat.name
+                    );
+                }
+                anyhow::ensure!(c.users.len() > 1, "det måste finnas minst en användare");
+                c.users.retain(|u| u.id != r.id);
+                for client in c.clients.iter_mut().filter(|x| x.user == r.id) {
+                    client.user.clear();
+                }
+                Ok(())
+            })?;
+            s.sizes.remove(&r.id);
+            cmd(&mut s, WebCommand::DeleteHome(r.id))
         }
         ("POST", "/api/desktop") => {
             let d: DesktopConfig = serde_json::from_str(body).context("ogiltiga inställningar")?;

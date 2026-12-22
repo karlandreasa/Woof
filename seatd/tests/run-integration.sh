@@ -5,7 +5,8 @@
 #   cargo build --release --manifest-path seatd/Cargo.toml
 #   seatd/tests/run-integration.sh
 #
-# Kontrollerar: skrivbordsavbildningen hämtas före första skrivbordet, lobbies skapas per plats (med PIN), lokal session ansluts, plats utan skärm
+# Kontrollerar: skrivbordsavbildningen hämtas före första skrivbordet, äldre inställningar blir användare,
+# inloggning från Moonlight (kod, fel kod, val av skrivbord, utloggning), en lobby per plats, lokal session ansluts, plats utan skärm
 # körs bara via Moonlight, lokal visning av/på, Moonlight-parning, koppla från Moonlight,
 # inloggning och byte av lösenord, återanvändning av lobby efter omstart och att lobbyn
 # startas om när upplösningen ändras.
@@ -21,16 +22,18 @@ PORT=18091
 export MOCK_LOG="$T/wolf.log" FAKE_SWAY_LOG="$T/sway.log" FAKE_PODMAN_LOG="$T/podman.log" FAKE_PODMAN_DIR="$T/images"
 export FAKE_SWAY_UNPLUGGED="$T/urkopplad"
 export WOOF_STATE_DIR="$T/state" WOOF_RUN_DIR="$T/run" WOOF_SSH_DIR="$T/ssh"
-mkdir -p "$T/bin" "$T/state" "$T/run" "$T/sockets" "$T/images"
+export WOOF_PROC_DIR="$T/proc"
+mkdir -p "$T/bin" "$T/state" "$T/run" "$T/sockets" "$T/images" "$T/proc"
 cp "$HERE/fake-swaymsg" "$T/bin/swaymsg"
 cp "$HERE/fake-podman" "$T/bin/podman"
-printf 'config_version = 7\npaired_clients = []\n' > "$T/wolfcfg.toml"
+mkdir -p "$T/wolf/cfg"
+printf 'config_version = 7\npaired_clients = []\n' > "$T/wolf/cfg/config.toml"
 
 write_config() {
     cat > "$T/seats.toml" <<EOF
 [wolf]
 socket = "$T/wolf.sock"
-config_file = "$T/wolfcfg.toml"
+config_file = "$T/wolf/cfg/config.toml"
 socket_dir = "$T/sockets"
 video_port = 49110
 audio_port = 49210
@@ -67,6 +70,22 @@ check() { if eval "$2"; then echo "  OK   $1"; else echo "  FEL  $1"; fails=$((f
 state() { curl -s -u "$AUTH" "http://127.0.0.1:$PORT/api/state"; }
 post() { curl -s -u "$AUTH" -X POST -d "$2" "http://127.0.0.1:$PORT$1" >/dev/null; }
 seat_field() { state | python3 -c "import json,sys; v=json.load(sys.stdin); print([s for s in v['seats'] if s['config']['name']=='$1'][0]['$2'])"; }
+user_field() { state | python3 -c "import json,sys; v=json.load(sys.stdin); print(([u for u in v['users'] if u['name']=='$1'] or [{}])[0].get('$2'))"; }
+lobbies() { curl -s --unix-socket "$T/wolf.sock" http://localhost/api/v1/lobbies; }
+# Frågar inloggningstjänsten som inloggningsappen i session $1 (dess container låtsas av
+# WOOF_PROC_DIR och fake-podman).
+login_ask() {
+    echo "WoofLogin_$1" > "$T/images/login-name"
+    python3 - "$T" "$1" "$2" <<'PY'
+import json, os, socket, sys
+t, session, msg = sys.argv[1:]
+d = f"{t}/proc/{os.getpid()}"; os.makedirs(d, exist_ok=True)
+if session != "ingen":
+    open(d + "/cgroup", "w").write("0::/machine.slice/libpod-" + (session * 64)[:64] + ".scope/container\n")
+s = socket.socket(socket.AF_UNIX); s.settimeout(60); s.connect(t + "/run/login/login.sock")
+s.sendall(msg.encode() + b"\n"); print(s.makefile().readline().strip())
+PY
+}
 run_seatd() {
     SWAYSOCK="$T/fake" PATH="$T/bin:$PATH" "$BIN" run "$T/seats.toml" >> "$T/seatd.log" 2>&1 &
     SEATD=$!
@@ -75,7 +94,7 @@ run_seatd() {
 }
 stop_seatd() { kill "$SEATD" 2>/dev/null || true; wait "$SEATD" 2>/dev/null || true; }
 
-python3 "$HERE/mock_wolf.py" "$T/wolf.sock" "$T/wolfcfg.toml" 49110 49210 &
+python3 "$HERE/mock_wolf.py" "$T/wolf.sock" "$T/wolf/cfg/config.toml" 49110 49210 &
 PIDS+=("$!")
 sleep 0.5
 
@@ -93,32 +112,76 @@ check "fel lösenord nekas" '[[ "$(curl -s -o /dev/null -w "%{http_code}" -u adm
 AUTH="admin:JesusRules!"
 check "standardinloggning fungerar" '[[ "$(curl -s -o /dev/null -w "%{http_code}" -u "$AUTH" http://127.0.0.1:$PORT/api/state)" == 200 ]]'
 check "tre lobbies skapade" '[[ "$(grep -ac LOBBY-CREATE "$MOCK_LOG")" == 3 ]]'
-check "PIN skickas för plats2" 'grep -aq "Woof: plats2.*pin \[1, 2, 3, 4\]" "$MOCK_LOG"'
+check "äldre inställningar blir användare" '[[ "$(user_field plats2 login)" == digits && "$(user_field plats1 login)" == none ]]'
+check "PIN ligger inte kvar i klartext" '! grep -q 1234 "$T/seats.toml" && grep -q "pin = \"1234\"" "$T/seats.toml.fore-anvandare"'
+check "hash lämnar inte datorn" '! state | grep -qE "\"(hash|salt)\""'
 check "lokala sessioner ansluts till lobbyn" '[[ "$(grep -ac "lobbies/join" "$MOCK_LOG")" -ge 2 ]]'
 check "plats3 utan skärm körs bara via Moonlight" '[[ "$(seat_field plats3 status)" == *"bara Moonlight"* ]]'
-check "fasta klienter lagda i Wolfs config" 'grep -q woof-seat-plats3 "$T/wolfcfg.toml"'
+check "fasta klienter lagda i Wolfs config" 'grep -q woof-seat-plats3 "$T/wolf/cfg/config.toml"'
 titles() { state | python3 -c "import json,sys; print(','.join(sorted(a['title'] for a in json.load(sys.stdin)['moonlight_apps'])))"; }
-check "Moonlight visar bara Woofs två val" '[[ "$(titles)" == "Skrivbord,Steam Big Picture" ]]'
+check "Moonlight visar bara inloggningen" '[[ "$(titles)" == "Logga in" ]]'
 check "Desktop (xfce) göms i listan" '! state | grep -q "Desktop (xfce)"'
-post /api/clients '[{"id":"777","name":"TV","user":"plats3","app":""}]'
-curl -s --unix-socket "$T/wolf.sock" http://localhost/mock/start/Skrivbord >/dev/null
-sleep 9
-check "Moonlight öppnar skrivbordet för klientens användare" '[[ "$(grep -ac "lobbies/join.*\"777\"" "$MOCK_LOG")" == 1 && "$(seat_field plats3 moonlight)" == 1 ]]'
-post /api/seat/kick '{"name":"plats3"}'
-sleep 6
+check "valet läggs upp en gång" '[[ "$(grep -ac "APP-ADD Logga in" "$MOCK_LOG")" == 1 ]]'
+
+echo "== Inloggning i Moonlight"
+curl -s --unix-socket "$T/wolf.sock" "http://localhost/mock/start/Logga%20in" >/dev/null
+sleep 4
+check "ingen släpps in utan att logga in" '! grep -aq "lobbies/join.*\"777\"" "$MOCK_LOG"'
+check "okänd uppringare får inget svar" '[[ -z "$(login_ask ingen "{\"op\":\"users\"}" 2>/dev/null)" ]]'
+check "användarna visas" '[[ "$(login_ask 777 "{\"op\":\"users\"}")" == *plats2*digits* ]]'
+check "fel kod nekas" '[[ "$(login_ask 777 "{\"op\":\"login\",\"user\":\"plats2\",\"code\":\"0000\"}")" == *"Fel kod"* ]]'
+check "öppna utan inloggning nekas" '[[ "$(login_ask 777 "{\"op\":\"open\"}")" == *"Logga in igen"* ]]'
+check "rätt kod fungerar" '[[ "$(login_ask 777 "{\"op\":\"login\",\"user\":\"plats2\",\"code\":\"1234\"}")" == *"\"running\":true"* ]]'
+check "en annan klient kan inte använda inloggningen" '[[ "$(login_ask 888 "{\"op\":\"open\"}")" == *"Logga in igen"* ]]'
+check "klienten släpps in på platsens skrivbord" '[[ "$(login_ask 777 "{\"op\":\"open\"}")" == *"\"ok\":true"* ]] && lobbies | python3 -c "import json,sys; sys.exit([\"777\"] != [c for l in json.load(sys.stdin)[\"lobbies\"] if l[\"name\"]==\"Woof: plats2\" for c in l[\"connected_sessions\"] if c==\"777\"])"'
+check "inloggningen gäller en gång" '[[ "$(login_ask 777 "{\"op\":\"open\"}")" == *"Logga in igen"* ]]'
+post /api/seat/kick '{"name":"plats2"}'
+sleep 3
 
 echo "== Användare"
-post /api/clients '[{"id":"777","name":"TV","user":"anna","app":"Skrivbord"}]'
-curl -s --unix-socket "$T/wolf.sock" http://localhost/mock/start/Skrivbord >/dev/null
-sleep 10
-check "användare utan plats får ett eget skrivbord" 'grep -aq "lobbies/create.*woof-anna\"" "$MOCK_LOG" && [[ "$(seat_field moonlight-anna moonlight)" == 1 ]]'
-check "platsens hemmapp är platsens namn om ingen användare valts" 'grep -aq "lobbies/create.*woof-plats3\"" "$MOCK_LOG"'
-check "samma användare på två platser nekas" 'curl -s -u "$AUTH" -X POST -d "[{\"name\":\"a\",\"user\":\"x\"},{\"name\":\"b\",\"user\":\"x\"}]" "http://127.0.0.1:$PORT/api/seats" | grep -q "två platser"'
-post /api/seat/kick '{"name":"moonlight-anna"}'
+post /api/user/save '{"name":"Anna Ö","login":"digits","code":"9663"}'
+check "ny användare får ett eget id" '[[ "$(user_field "Anna Ö" id)" == anna-o ]]'
+check "samma namn två gånger nekas" 'curl -s -u "$AUTH" -X POST -d "{\"name\":\"anna ö\",\"login\":\"none\"}" "http://127.0.0.1:$PORT/api/user/save" | grep -q "redan en användare"'
+check "för kort kod nekas" 'curl -s -u "$AUTH" -X POST -d "{\"name\":\"Bo\",\"login\":\"digits\",\"code\":\"12\"}" "http://127.0.0.1:$PORT/api/user/save" | grep -q "4–12"'
+curl -s --unix-socket "$T/wolf.sock" "http://localhost/mock/start/Logga%20in" >/dev/null
+check "val av skrivbord när inget körs" '[[ "$(login_ask 777 "{\"op\":\"login\",\"user\":\"anna-o\",\"code\":\"9663\"}")" == *"Skrivbord KDE"*"\"running\":false"* ]]'
+check "avbildningen hämtas under tiden" '[[ "$(login_ask 777 "{\"op\":\"open\",\"choice\":\"Skrivbord KDE\"}")" == *Hämtar* ]]'
+sleep 9
+check "skrivbordet öppnas när hämtningen är klar" '[[ "$(login_ask 777 "{\"op\":\"open\"}")" == *"\"ok\":true"* ]]'
+check "eget skrivbord med egen hemmapp i klientens storlek" 'grep -aq "lobbies/create.*woof-anna-o\"" "$MOCK_LOG" && grep -a "LOBBY-CREATE.*moonlight-anna-o" "$MOCK_LOG" | grep -q "\"width\": 1600"'
+check "valet av skrivbord sparas" '[[ "$(user_field "Anna Ö" app)" == "Skrivbord KDE" ]]'
+post /api/user/save '{"id":"anna-o","name":"Anna","app":"Skrivbord KDE","login":"digits","code":""}'
 sleep 3
-post /api/seat/close '{"name":"moonlight-anna"}'
-sleep 4
-check "skrivbordet för Moonlight går att stänga" '! state | python3 -c "import json,sys; sys.exit(not any(s[\"user\"]==\"anna\" for s in json.load(sys.stdin)[\"seats\"]))"'
+check "namnbyte behåller id, kod och skrivbord" '[[ "$(user_field Anna id)" == anna-o && "$(user_field Anna running)" == True && "$(login_ask 777 "{\"op\":\"login\",\"user\":\"anna-o\",\"code\":\"9663\"}")" == *"\"running\":true"* ]]'
+curl -s --unix-socket "$T/wolf.sock" "http://localhost/mock/logout/Woof:%20moonlight-anna-o" >/dev/null
+sleep 8
+check "utloggning stänger skrivbordet och det startas inte om" '[[ "$(user_field Anna running)" == False ]] && ! lobbies | grep -q moonlight-anna-o'
+
+post /api/clients '[{"id":"777","name":"TV","user":"plats3"}]'
+sleep 10
+check "automatisk inloggning öppnar användarens skrivbord" '[[ "$(seat_field plats3 moonlight)" == 1 ]]'
+check "inloggningsappen väntar vid automatisk inloggning" '[[ "$(login_ask 777 "{\"op\":\"users\"}")" == *"Loggar in plats3"* ]]'
+post /api/seat/kick '{"name":"plats3"}'
+post /api/clients '[]'
+check "platsens hemmapp är densamma som förut" 'grep -aq "lobbies/create.*woof-plats3\"" "$MOCK_LOG"'
+check "samma användare på två platser nekas" 'curl -s -u "$AUTH" -X POST -d "[{\"name\":\"a\",\"user\":\"plats1\"},{\"name\":\"b\",\"user\":\"plats1\"}]" "http://127.0.0.1:$PORT/api/seats" | grep -q "två platser"'
+check "plats utan användare nekas" 'curl -s -u "$AUTH" -X POST -d "[{\"name\":\"a\",\"user\":\"okand\"}]" "http://127.0.0.1:$PORT/api/seats" | grep -q "välj en användare"'
+
+mkdir -p "$T/wolf/woof-anna-o/Dokument" "$T/wolf/woof-plats1" "$T/utanfor"
+echo hej > "$T/wolf/woof-anna-o/Dokument/brev"; echo kvar > "$T/utanfor/fil"; ln -s "$T/utanfor" "$T/wolf/woof-anna-o/lank"
+post /api/user/size '{"id":"anna-o"}'
+sleep 1
+check "hemmappens storlek visas" '[[ "$(user_field Anna size)" -gt 0 ]]'
+post /api/user/delete '{"id":"anna-o","name":"fel"}'
+check "borttagning kräver namnet" '[[ "$(user_field Anna id)" == anna-o ]]'
+check "användare på en plats kan inte tas bort" 'curl -s -u "$AUTH" -X POST -d "{\"id\":\"plats1\",\"name\":\"plats1\"}" "http://127.0.0.1:$PORT/api/user/delete" | grep -q "används på plats1"'
+post /api/user/delete '{"id":"anna-o","name":"Anna"}'
+sleep 3
+check "användaren och filerna är borta" '[[ "$(user_field Anna id)" == None && -z "$(find "$T/wolf" -maxdepth 1 -name "*anna-o*")" ]]'
+check "andras filer och länkade mappar rörs inte" '[[ -d "$T/wolf/woof-plats1" && -s "$T/utanfor/fil" ]]'
+login_ask 777 '{"op":"login","user":"plats2","code":"1"}' >/dev/null
+for _ in 1 2 3 4; do login_ask 777 '{"op":"login","user":"plats2","code":"1"}' >/dev/null; done
+check "fem fel ger väntetid, även med rätt kod" '[[ "$(login_ask 777 "{\"op\":\"login\",\"user\":\"plats2\",\"code\":\"1234\"}")" == *"För många försök"* ]]'
 
 echo "== Lokal visning av/på, Moonlight, parning"
 post /api/seat/local '{"name":"plats2","on":false}'
@@ -190,15 +253,21 @@ check "skärmen ställs in på samma läge" 'grep -q "output HDMI-A-1 mode 3840x
 check "skärmens lägen syns i gränssnittet" 'state | grep -q "\"hz\": *30"'
 stop_seatd
 
-echo "== Borttagen PIN: det gamla skrivbordet stängs med sin gamla kod"
-grep -q 'pin = "1234"' "$T/seats.toml" || echo "  (ingen PIN i testkonfigurationen)"
-sed -i 's/pin = "1234"/pin = ""/' "$T/seats.toml"
-# shellcheck disable=SC2034 # används i check-strängen nedan
-stops_before="$(grep -ac LOBBY-STOP "$MOCK_LOG")"
+echo "== Skrivbord från en äldre version med PIN stängs med sin gamla kod"
+python3 - "$T" <<'PY'
+import json, socket, sys
+t = sys.argv[1]; f = t + "/state/lobbies.json"; st = json.load(open(f))
+body = json.dumps({"name": "Woof: plats2", "runner": {}, "pin": [1, 2, 3, 4], "video_settings": {}})
+s = socket.socket(socket.AF_UNIX); s.connect(t + "/wolf.sock")
+s.sendall(f"POST /api/v1/lobbies/create HTTP/1.1\r\nContent-Length: {len(body)}\r\n\r\n{body}".encode())
+lid = json.loads(s.makefile().read().split("\n\n", 1)[-1].split("\r\n\r\n")[-1])["lobby_id"]
+key = json.loads(st["plats2"][1]); key["pin"] = "1234"; st["plats2"] = [lid, json.dumps(key)]
+json.dump(st, open(f, "w")); open(t + "/gammal", "w").write(lid)
+PY
 run_seatd
 sleep 11
-check "plats2:s gamla skrivbord stängdes" '[[ "$(grep -ac LOBBY-STOP "$MOCK_LOG")" == $((stops_before + 1)) ]]'
-check "valen i Moonlight är kvar" '[[ "$(titles)" == "Skrivbord,Steam Big Picture" ]]'
+check "plats2:s gamla skrivbord stängdes" 'grep -aq "LOBBY-STOP $(cat "$T/gammal")" "$MOCK_LOG"'
+check "valet i Moonlight är kvar" '[[ "$(titles)" == "Logga in" ]]'
 stop_seatd
 
 echo

@@ -39,19 +39,19 @@
 </head>
 <body>
 <header><h1>Woof</h1><span>Wolf but tamed</span>
-  <nav><a href="#platser">Platser</a><a href="#enheter">Enheter</a><a href="#moonlight">Moonlight</a><a href="#installningar">Inställningar</a><a href="#uppdateringar">Uppdateringar</a><a href="#inloggning">Inloggning</a></nav>
+  <nav><a href="#platser">Platser</a><a href="#anvandare">Användare</a><a href="#enheter">Enheter</a><a href="#moonlight">Moonlight</a><a href="#installningar">Inställningar</a><a href="#uppdateringar">Uppdateringar</a><a href="#inloggning">Webblösenord</a></nav>
 </header>
 <main>
-<div class="warn" id="pwWarn" style="display:none">Standardlösenordet används. Byt det under <a href="#inloggning" style="color:inherit">Inloggning</a>.</div>
+<div class="warn" id="pwWarn" style="display:none">Standardlösenordet används. Byt det under <a href="#inloggning" style="color:inherit">Webblösenord</a>.</div>
 
 <section id="platser">
   <h2>Platser</h2>
   <p class="hint">Varje plats är ett eget skrivbord som alltid körs. Det kan visas på sin skärm (lokalt), via Moonlight eller båda samtidigt.
-  Användaren avgör vems filer, Steam och inställningar som används. Moonlight öppnar skrivbordet för klientens användare (se Moonlight nedan), men inte om det har PIN.
-  Platser utan skärm körs bara via Moonlight. Ändrad användare, upplösning, app eller PIN startar om skrivbordet.</p>
+  Användaren avgör vems filer, Steam och skrivbordsmiljö som används. I Moonlight loggar man in som användaren och kommer till samma skrivbord.
+  Platser utan skärm körs bara via Moonlight. Ändrad användare eller upplösning startar om skrivbordet.</p>
   <div class="scroll">
   <table>
-    <thead><tr><th>Namn</th><th title="Vems hemmapp som används: filer, Steam och inställningar. Tomt = samma som platsens namn.">Användare</th><th>Skärm</th><th>Upplösning</th><th>App</th><th>Ljud</th><th title="Platsen kan bara spela in från mikrofonen du väljer här. Kräver appen Skrivbord.">Mikrofon</th><th title="Lås för skrivbordet. Skrivbord med PIN öppnas inte via Moonlight.">Skrivbordets PIN</th><th title="Ta emot ljud från iPhone, iPad och Mac. Kräver appen Skrivbord. På wifi kan en plats i taget vara mottagare.">AirPlay</th><th title="Öppna Steam Big Picture ovanpå skrivbordet när det startar.">Big Picture</th><th>Admin</th><th>Lokalt vid start</th><th>Enhetsregler</th></tr></thead>
+    <thead><tr><th>Namn</th><th title="Vems filer, Steam och skrivbordsmiljö som används.">Användare</th><th>Skärm</th><th>Upplösning</th><th>Ljud</th><th title="Platsen kan bara spela in från mikrofonen du väljer här. Kräver appen Skrivbord.">Mikrofon</th><th title="Ta emot ljud från iPhone, iPad och Mac. Kräver appen Skrivbord. På wifi kan en plats i taget vara mottagare.">AirPlay</th><th title="Öppna Steam Big Picture ovanpå skrivbordet när det startar.">Big Picture</th><th>Admin</th><th>Lokalt vid start</th><th>Enhetsregler</th></tr></thead>
     <tbody id="seats"></tbody>
   </table>
   </div>
@@ -62,6 +62,16 @@
   </div>
   <h3>Just nu</h3>
   <table><thead><tr><th>Plats</th><th>Läge</th><th>Lokal skärm</th><th>Moonlight</th><th></th></tr></thead><tbody id="seatRuntime"></tbody></table>
+</section>
+
+<section id="anvandare">
+  <h2>Användare</h2>
+  <p class="hint">Varje användare har egna filer, eget Steam och egna inställningar. I Moonlight väljer man <i>Logga in</i> och sedan användare.
+  Ett namnbyte flyttar inga filer. Ändrad skrivbordsmiljö startar om skrivbordet om användaren sitter vid en plats.</p>
+  <div class="scroll">
+  <table><thead><tr><th>Namn</th><th>Skrivbord</th><th title="Vad som krävs för att logga in i Moonlight. Fysiska platser frågar inte.">Inloggning</th><th>Kod eller lösenord</th><th>Plats</th><th></th></tr></thead><tbody id="users"></tbody></table>
+  </div>
+  <div class="row"><button id="addUser">+ Ny användare</button></div>
 </section>
 
 <section id="enheter">
@@ -81,12 +91,11 @@
   <p class="hint">Lägg till datorn i Moonlight. Klienten visar en PIN-kod; den dyker upp här så att du kan skriva in koden.</p>
   <table><tbody id="pending"></tbody></table>
   <h3>Parade klienter</h3>
-  <p class="hint">Välj vem varje klient är. Samma användare på en plats och i Moonlight ger samma skrivbord. En användare utan plats får ett eget, som startar när klienten ansluter.</p>
-  <table><thead><tr><th>Klient</th><th>Namn</th><th>Användare</th><th title="Används bara om användaren inte har någon plats.">Skrivbord utan plats</th><th></th></tr></thead><tbody id="clients"></tbody></table>
-  <datalist id="users"></datalist>
+  <p class="hint">Automatisk inloggning hoppar över både valet av användare och koden: välj det bara för klienter som ingen annan kommer åt.</p>
+  <table><thead><tr><th>Klient</th><th>Namn</th><th>Automatisk inloggning</th><th></th></tr></thead><tbody id="clients"></tbody></table>
   <div class="row"><button class="primary" id="saveClients">Spara klienter</button></div>
   <h3>Appar</h3>
-  <p class="hint">Det här ser Moonlight-klienter. Skrivbord och Steam Big Picture öppnar klientens användare. Woofs egna appar får språk, tangentbord och nätverk från inställningarna.</p>
+  <p class="hint">Det här ser Moonlight-klienter. <i>Logga in</i> leder till användarnas skrivbord. Woofs egna appar får språk, tangentbord och nätverk från inställningarna.</p>
   <table><thead><tr><th>App</th><th>Avbildning</th><th></th></tr></thead><tbody id="apps"></tbody></table>
   <div class="row">
     <button data-add="desktop">+ Separat skrivbord</button>
@@ -172,7 +181,8 @@
 </section>
 
 <section id="inloggning">
-  <h2>Inloggning</h2>
+  <h2>Webblösenord</h2>
+  <p class="hint">Inloggningen till den här sidan. Användarnas egna koder ändras under Användare.</p>
   <div class="row">
     <label>Nuvarande lösenord <input type="password" id="curPw" autocomplete="current-password"></label>
     <label>Användarnamn <input id="newUser" style="width:120px" autocomplete="username"></label>
@@ -240,7 +250,7 @@ function seatsToRestart() {
     const s = seatsDraft.find(x => x.name === rt.config.name);
     if (!s) return `${rt.config.name} (tas bort)`;
     const m = effMode(s), n = rt.mode || {};
-    const same = m.width === n.width && m.height === n.height && m.refresh === n.refresh && (s.app || null) === (rt.config.app || null) && (s.pin || '') === (rt.config.pin || '') && (s.user || s.name) === rt.user;
+    const same = m.width === n.width && m.height === n.height && m.refresh === n.refresh && (s.user || s.name) === rt.user;
     return same ? null : s.name;
   }).filter(Boolean);
 }
@@ -249,7 +259,6 @@ function seatsToRestart() {
 const isSink = (k, saved) => !!saved && (saved === k.name || (k.name.startsWith('raop_') && saved.startsWith(k.name + '.')));
 
 function renderSeats() {
-  const apps = [...new Set([...(state.seat_apps || []), ...(state.catalog || []), ...seatsDraft.map(s => s.app).filter(Boolean)])];
   $('#seats').innerHTML = seatsDraft.map((s, i) => {
     const outs = opt('*', 'Första lediga', s.output === '*') + state.outputs.map(o => opt(o.name, `${o.name} – ${o.desc}`, s.output === o.name)).join('');
     const sinks = opt('', 'Automatiskt', !s.audio_sink) + state.sinks.map(k => opt(k.name, k.description || k.name, isSink(k, s.audio_sink))).join('')
@@ -260,13 +269,11 @@ function renderSeats() {
     const rules = (s.devices || []).map((r, j) => `<span class="rule">${esc(r)}<button title="Ta bort" data-rm="${i}:${j}">×</button></span>`).join('') || '<span class="status">–</span>';
     return `<tr>
       <td><input class="name" data-i="${i}" data-k="name" value="${esc(s.name)}"><br><button class="danger" data-del="${i}" style="margin-top:4px">Ta bort</button></td>
-      <td><input data-i="${i}" data-k="user" list="users" value="${esc(s.user || '')}" placeholder="${esc(s.name)}" style="width:90px"></td>
+      <td><select data-i="${i}" data-k="user">${s.user && state.users.some(u => u.id === s.user) ? '' : opt('', 'Välj…', true)}${state.users.map(u => opt(u.id, u.name, u.id === s.user)).join('')}</select></td>
       <td><select data-i="${i}" data-k="output">${outs}</select></td>
       <td>${modeSelects(s, i)}</td>
-      <td><select data-i="${i}" data-k="app">${opt('', 'Standard', !s.app)}${apps.map(a => opt(a, a, s.app === a)).join('')}</select></td>
       <td><select data-i="${i}" data-k="audio_sink" style="max-width:190px">${sinks}</select></td>
       <td><select data-i="${i}" data-k="microphone" style="max-width:190px">${mics}</select></td>
-      <td><input class="pin" data-i="${i}" data-k="pin" value="${esc(s.pin || '')}" placeholder="ingen" inputmode="numeric"></td>
       <td><input type="checkbox" data-i="${i}" data-k="airplay" ${s.airplay ? 'checked' : ''}></td>
       <td><input type="checkbox" data-i="${i}" data-k="big_picture" ${s.big_picture ? 'checked' : ''}></td>
       <td><input type="radio" name="def" data-i="${i}" data-k="default" ${s.default ? 'checked' : ''}></td>
@@ -276,6 +283,62 @@ function renderSeats() {
   }).join('');
 }
 
+// --- Användare
+const userName = id => ((state.users || []).find(u => u.id === id) || { name: id }).name;
+const KEYPAD = Object.fromEntries(['ABC', 'DEF', 'GHI', 'JKL', 'MNO', 'PQRS', 'TUV', 'WXYZ'].flatMap((l, i) => [...l].map(c => [c, String(i + 2)])));
+// Ett ord blir siffror som på en telefon. null = innehåller tecken som inte finns på knapparna.
+const toDigits = t => { const d = [...t.toUpperCase()].map(c => /[0-9]/.test(c) ? c : KEYPAD[c]); return d.includes(undefined) ? null : d.join(''); };
+const gib = n => n > 1e9 ? (n / 1e9).toFixed(1).replace('.', ',') + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB';
+let userEdits = {}, deleting = null;   // osparade ändringar per id ('' = ny), och den som håller på att tas bort
+
+function renderUsers() {
+  const label = Object.fromEntries(state.desktops || []);
+  const row = (u, isNew) => {
+    const e = { ...u, code: '', ...(userEdits[u.id] || {}) }, dirty = !!userEdits[u.id];
+    const apps = [...new Set([...(state.desktops || []).map(d => d[0]), ...(state.catalog || []), e.app].filter(Boolean))];
+    const kept = !isNew && e.login === u.login;
+    return `<tr data-user="${esc(u.id)}">
+      <td><input data-u="name" value="${esc(e.name)}" maxlength="24" placeholder="Namn" style="width:140px"></td>
+      <td><select data-u="app">${opt('', 'Standard', !e.app)}${apps.map(a => opt(a, label[a] || a, a === e.app)).join('')}</select></td>
+      <td><select data-u="login">${[['none', 'Ingen'], ['digits', 'Sifferkod'], ['password', 'Lösenord']].map(([v, l]) => opt(v, l, v === e.login)).join('')}</select></td>
+      <td>${e.login === 'none' ? '<span class="status">–</span>' : `<input data-u="code" type="${e.login === 'digits' ? 'text' : 'password'}" value="${esc(e.code)}" autocomplete="new-password" placeholder="${kept ? 'oförändrad' : e.login === 'digits' ? '4–12 siffror eller ett ord' : 'minst 6 tecken'}" style="width:190px"><div class="status" data-hint>${codeHint(e)}</div>`}</td>
+      <td class="status">${isNew ? '' : esc(u.seat || (u.running ? 'i Moonlight' : '–'))}</td>
+      <td>${dirty || isNew ? `<button class="primary" data-saveuser="${esc(u.id)}">Spara</button> <button data-undouser="${esc(u.id)}">Ångra</button>` : ''}
+        ${isNew || dirty ? '' : `<button class="danger" data-deluser="${esc(u.id)}">Ta bort…</button>`}</td></tr>`
+      + (deleting === u.id && !isNew ? `<tr data-user="${esc(u.id)}"><td colspan="6"><div class="warn" style="margin:0">
+        <b>${esc(u.name)}</b> och alla filer raderas för alltid: dokument, spel och sparade spel${u.size === null || u.size === undefined ? ' (räknar storleken…)' : ` (${gib(u.size)})`}.
+        <div class="row">Skriv namnet för att bekräfta <input id="delName" autocomplete="off" style="width:140px"> <button class="danger" data-delconfirm="${esc(u.id)}">Radera allt</button> <button data-delcancel="1">Avbryt</button></div></div></td></tr>` : '');
+  };
+  $('#users').innerHTML = (state.users || []).map(u => row(u)).join('') + (userEdits[''] ? row({ id: '', name: '', app: '', login: 'none' }, true) : '');
+}
+function codeHint(e) {
+  if (e.login !== 'digits' || !e.code || /^[0-9]+$/.test(e.code)) return '';
+  const d = toDigits(e.code);
+  return d === null ? 'Bara siffror och A–Z finns på knapparna' : `= ${d}`;
+}
+document.addEventListener('input', ev => {
+  const f = ev.target, k = f.dataset.u; if (!k) return;
+  const tr = f.closest('tr'), id = tr.dataset.user, first = !userEdits[id];
+  const u = state.users.find(x => x.id === id) || { name: '', app: '', login: 'none' };
+  const e = userEdits[id] = { name: u.name, app: u.app, login: u.login, code: '', ...userEdits[id], [k]: f.value };
+  if (k === 'login') e.code = '';
+  if (k === 'code') tr.querySelector('[data-hint]').textContent = codeHint(e);
+  if (k === 'login' || first) {
+    renderUsers();
+    const again = document.querySelector(`[data-user="${CSS.escape(id)}"] [data-u="${k}"]`);
+    if (again) { again.focus(); if (again.setSelectionRange) again.setSelectionRange(again.value.length, again.value.length); }
+  }
+});
+async function saveUser(id) {
+  const e = { ...userEdits[id] }, u = state.users.find(x => x.id === id);
+  if (!e.name.trim()) throw new Error('Skriv ett namn');
+  if (e.login === 'digits') { e.code = toDigits(e.code); if (e.code === null) throw new Error('Bara siffror och A–Z finns på knapparna'); }
+  if (u && u.seat && u.running && (e.app || '') !== (u.app || '') && !confirm(`Skrivbordet på ${u.seat} startas om. Öppna program stängs. Spara ändå?`)) return;
+  await api('/api/user/save', { id, name: e.name.trim(), app: e.app, login: e.login, code: e.code });
+  delete userEdits[id]; document.activeElement.blur(); toast('Användaren sparad'); refresh();
+}
+$('#addUser').onclick = () => { userEdits[''] = userEdits[''] || { name: '', app: '', login: 'digits', code: '' }; renderUsers(); document.querySelector('[data-user=""] [data-u="name"]').focus(); };
+
 function renderRuntime() {
   $('#seatRuntime').innerHTML = (state.seats || []).map(s => {
     const name = s.config.name;
@@ -283,7 +346,7 @@ function renderRuntime() {
       ? `<button data-local="${esc(name)}" data-on="${s.local_on ? 0 : 1}" class="${s.local_on ? 'on' : ''}">${s.local_on ? 'På' : 'Av'}</button> <span class="status">${esc(s.output)}${s.local_on && !s.screen_on ? ' (släckt)' : ''}</span>`
       : '<span class="status">ingen skärm</span>';
     const ml = s.moonlight > 0 ? `${s.moonlight} ansluten <button data-kick="${esc(name)}">Koppla från</button>` : '<span class="status">ingen</span>';
-    return `<tr><td>${esc(s.moonlight_only ? s.user : name)}${s.moonlight_only ? ' <span class="status">(bara Moonlight)</span>' : s.user !== name ? ` <span class="status">${esc(s.user)}</span>` : ''}${s.config.default ? ' <span class="status">(admin)</span>' : ''}</td>
+    return `<tr><td>${esc(s.moonlight_only ? userName(s.user) : name)}${s.moonlight_only ? ' <span class="status">(bara Moonlight)</span>' : userName(s.user) !== name ? ` <span class="status">${esc(userName(s.user))}</span>` : ''}${s.config.default ? ' <span class="status">(admin)</span>' : ''}</td>
       <td class="status ${/fel/.test(s.status) ? 'err' : ''}">${esc(s.status)}</td><td>${local}</td><td>${ml}</td>
       <td><button data-restart="${esc(name)}">Starta om skrivbordet</button>${s.moonlight_only ? ` <button class="danger" data-close="${esc(name)}">Stäng</button>` : ''}</td></tr>`;
   }).join('');
@@ -313,15 +376,12 @@ function renderMoonlight() {
       `<tr><td>Klient på ${esc(p.ip)}</td><td><input class="pin" maxlength="4" inputmode="numeric" placeholder="PIN" data-pinfor="${esc(p.secret)}"> <button class="primary" data-pair="${esc(p.secret)}">Para</button></td></tr>`
     ).join('') || '<tr><td class="status">Ingen klient väntar.</td></tr>';
   }
-  const users = [...new Set([...(state.seats || []).map(s => s.user), ...(state.clients || []).map(c => c.user).filter(Boolean)])];
-  $('#users').innerHTML = users.map(u => `<option value="${esc(u)}">`).join('');
-  if (!clientsDirty) $('#clients').innerHTML = (state.clients || []).map(c =>
+  if (!clientsDirty && !focusedIn('#clients')) $('#clients').innerHTML = (state.clients || []).map(c =>
     `<tr data-client="${esc(c.id)}"><td class="status">${esc(c.id)}</td><td><input data-c="name" value="${esc(c.name || '')}" placeholder="t.ex. TV" style="width:120px"></td>
-      <td><input data-c="user" list="users" value="${esc(c.user || '')}" placeholder="${esc(c.opens || '')}" style="width:120px"></td>
-      <td><select data-c="app">${opt('', 'Standard', !c.app)}${(state.seat_apps || []).map(a => opt(a, a, c.app === a)).join('')}</select></td><td><button class="danger" data-unpair="${esc(c.id)}">Ta bort</button></td></tr>`
+      <td><select data-c="user">${opt('', 'Nej, fråga', !c.user)}${(state.users || []).map(u => opt(u.id, u.name, c.user === u.id)).join('')}</select></td><td><button class="danger" data-unpair="${esc(c.id)}">Ta bort</button></td></tr>`
   ).join('') || '<tr><td class="status">Inga parade klienter.</td></tr>';
   $('#apps').innerHTML = state.moonlight_apps.map(a =>
-    `<tr><td>${esc(a.title)}</td><td class="status">${esc(a.image || '')}</td><td>${a.desktop ? '<span class="status">öppnar klientens användare</span>' : `<button class="danger" data-rmapp="${esc(a.id)}">Ta bort</button>`}</td></tr>`).join('');
+    `<tr><td>${esc(a.title)}</td><td class="status">${esc(a.image || '')}</td><td>${a.login ? '<span class="status">Woofs inloggning</span>' : `<button class="danger" data-rmapp="${esc(a.id)}">Ta bort</button>`}</td></tr>`).join('');
   const cur = $('#catalog').value;
   $('#catalog').innerHTML = state.catalog.map(c => opt(c, c, c === cur)).join('');
 }
@@ -358,6 +418,7 @@ async function refresh() {
   try {
     state = await api('/api/state');
     if (!seatsDirty && !focusedIn('#seats')) { seatsDraft = JSON.parse(JSON.stringify(state.config_seats || [])); renderSeats(); }
+    if (!focusedIn('#users')) renderUsers();
     renderRuntime();
     if (!focusedIn('#devices')) renderDevices();
     renderMoonlight();
@@ -387,14 +448,22 @@ document.addEventListener('input', e => {
   }
   else if (k === 'refresh') s.refresh = parseInt(t.value, 10);
   else if (k === 'output') { s.output = t.value; renderSeats(); }
-  else if (k === 'app') s.app = t.value || null;
   else s[k] = t.value;
   setDirty(true);
 });
 document.addEventListener('click', async e => {
   const t = e.target, d = t.dataset;
   try {
-    if (d.rm) { const [i, j] = d.rm.split(':').map(Number); seatsDraft[i].devices.splice(j, 1); setDirty(true); renderSeats(); }
+    if (d.saveuser !== undefined) await saveUser(d.saveuser);
+    else if (d.undouser !== undefined) { delete userEdits[d.undouser]; renderUsers(); }
+    else if (d.deluser) {
+      const u = state.users.find(x => x.id === d.deluser);
+      if (u.seat) return toast(`${u.name} används på ${u.seat}. Välj en annan användare där först.`, true);
+      deleting = u.id; await api('/api/user/size', { id: u.id }); t.blur(); refresh();
+    }
+    else if (d.delcancel) { deleting = null; renderUsers(); }
+    else if (d.delconfirm) { await api('/api/user/delete', { id: d.delconfirm, name: $('#delName').value }); deleting = null; t.blur(); toast('Användaren tas bort'); refresh(); }
+    else if (d.rm) { const [i, j] = d.rm.split(':').map(Number); seatsDraft[i].devices.splice(j, 1); setDirty(true); renderSeats(); }
     else if (d.del !== undefined) { seatsDraft.splice(+d.del, 1); setDirty(true); renderSeats(); }
     else if (d.restart) { if (confirm(`Starta om skrivbordet på ${d.restart}? Öppna program stängs.`)) { await api('/api/seat/restart', { name: d.restart }); toast('Startar om ' + d.restart); } }
     else if (d.local) { await api('/api/seat/local', { name: d.local, on: d.on === '1' }); toast(d.on === '1' ? 'Visar lokalt' : 'Lokal visning av'); }
@@ -418,7 +487,8 @@ document.addEventListener('change', async e => {
 const post = (path, body, msg) => async () => { try { await api(path, body ? body() : {}); toast(msg); } catch (e) { toast(e.message, true); } };
 $('#addSeat').onclick = () => {
   let n = seatsDraft.length + 1; while (seatsDraft.some(s => s.name === 'plats' + n)) n++;
-  seatsDraft.push({ name: 'plats' + n, output: '*', width: 0, height: 0, refresh: 0, app: null, audio_sink: '', devices: [], default: false, local: true, pin: '' });
+  seatsDraft.push({ name: 'plats' + n, output: '*', width: 0, height: 0, refresh: 0, audio_sink: '', devices: [], default: false, local: true,
+    user: (state.users.find(u => !seatsDraft.some(s => s.user === u.id)) || { id: '' }).id });
   setDirty(true); renderSeats();
 };
 $('#saveSeats').onclick = async () => {
