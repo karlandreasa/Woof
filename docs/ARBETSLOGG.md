@@ -353,7 +353,8 @@ något är klart.
     Sway kör på firmware-bildbufferten, "Unknown"-skärm).
 
 **Idéer (inte beställda)**
-17. Grafikläge för MUX (envycontrol/supergfxctl), "gäller efter omstart".
+17. Grafikläge för MUX (envycontrol/supergfxctl), "gäller efter omstart". **Pausad** (Andreas
+    kör alltid hybridläge; punkt 3 ska fungera bra i hybridläge).
 18. Utökat skrivbord över flera skärmar för en plats (kräver ändringar i Wolf: flera
     utgångar i gst-wayland-display, en ström per utgång) – "fas 2".
 19. Ta en skärm med kortkommando (t.ex. Super+Ctrl+siffra).
