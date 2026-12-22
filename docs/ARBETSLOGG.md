@@ -93,7 +93,8 @@ Senast uppdaterad: 2026-12-22
     testpaket bara som reserv. In i repot först när det fungerar och Andreas godkänt.
     Pusha med `[skip ci]` tills Andreas vill bygga systemavbildningen (som ändå byggs
     varje natt 10:05 UTC).
-- **Provat direkt på VM:en 2026-12-22 (ligger INTE i repot, försvinner vid omstart om inget annat sägs):**
+- **Provat direkt på VM:en 2026-12-22** (provades först utanför repot; allt fördes in i repot i 84d4f00
+  utom borttagningen av raop, se punkt 2):
   - `GLYCIN_DISABLE_SANDBOX=i-know-the-risks` i `locale_env()`: XFCE startar utan krasch
     (observerat några minuter).
   - Lobbyn med `video_producer_buffer_caps = "video/x-raw(memory:DMABuf)"` och visarens
@@ -281,32 +282,48 @@ Senast uppdaterad: 2026-12-22
 
 ## Att göra (enda listan)
 
-Samlad 2026-12-22. Ordningen är ungefärlig prioritet. Bocka av här och flytta till Status när
-något är klart.
+Ordnad 2026-12-22 i grupper som görs tillsammans, eftersom de rör samma delar av Woof (färre
+omskrivningar och fel på vägen). Numren är kvar från tidigare, så att hänvisningar stämmer.
+Bocka av här och flytta till Status när något är klart. Prova det gruppen rör (punkt 15) efter
+varje grupp.
 
-**Beställt**
-1. **Ny plats utan att starta om Wolf.** Idag startas Wolf om när en plats läggs till (för att
-   platsens fasta klient i `config.toml` ska läsas in), och då stängs alla skrivbord. Ska
-   fungera utan att andra platser påverkas.
+### Steg 0: grundprov innan något mer ändras
+Så att senare fel går att skilja från gamla. Gör först `bootc status` och `bootc upgrade` (eller
+*Uppdatera nu*), så att dagens systemavbildning (84d4f00) är förberedd, och starta sedan om.
+14. Omstart av hela datorn med allt inbyggt i systemavbildningen (fast IP-pod, Nvidia, ljud,
+    `woof-wolf`).
+
+### Steg 1: snabba vinster
+12 först, eftersom grupperna nedan lägger till val per plats och gör tabellen bredare.
+12. Platstabellen i webbgränssnittet är bredare än sin ruta. **Vald lösning:** tabellen kan
+    rullas i sidled inom rutan.
 2. **AirPlay-högtalare som ljudutgång bort i hela projektet:** Fedoras
    `pipewire.conf.d/50-raop.conf` (gjorde Sonos m.fl. till standardutgång när skärmen
    släcktes) ska bort i systemavbildningen, inte bara på VM:en. Woofs egna AirPlay-mottagare
    per plats påverkas inte.
-3. **Hybriddatorer** (Intel + Nvidia, AMD + Nvidia, valfri kombination) och datorer med bara
-   Intel. Bilden ska gå direkt mellan grafikkorten när det behövs, utan extra kopior i RAM.
-   Hör ihop med: lokal bild på AMD/Intel (DMABuf-vägen har bara en ruta och flimrar; CUDA
-   finns bara på Nvidia) och reservväg när skärm och rendering sitter på olika kort.
-4. **Grafikkort per plats**, oberoende av fysisk skärm. Lägen: Automatiskt / visst kort /
-   Ingen styrning. Sätter lobbyns `wayland_render_node`/`runner_render_node` och
-   PRIME-variabler (`__NV_PRIME_RENDER_OFFLOAD`, `__GLX_VENDOR_LIBRARY_NAME`,
-   `__VK_LAYER_NV_optimus`, `DRI_PRIME`/`MESA_VK_DEVICE_SELECT`) i runnern.
-5. **Val av kodningskort för Moonlight** (`WOLF_ENCODER_NODE`), t.ex. Intel QuickSync.
-6. **Visa VRAM/RAM-användning** och varna när det börjar bli fullt.
-7. Ev. välja Sways huvudkort (`WLR_DRM_DEVICES`) automatiskt efter var skärmarna sitter.
-7b. **Vibration i handkontroller via Moonlight:** kontroller som ansluts via Moonlight ska
-    vibrera som vanligt (Wolf skickar vibrationen tillbaka till klienten). Kontrollera att det
-    fungerar även när Moonlight-klienten är ansluten till en plats skrivbord (lobby), och rätta
-    om inte.
+13. AirPlay-mottagare på wifi (NAT) stöds inte. **Vald lösning:** en plats i taget kan vara
+    AirPlay 2-mottagare på wifi, vald i webbgränssnittet; den använder datorns adress.
+
+### Steg 2: ändringar i vår Wolf (`woof-wolf`)
+En ombyggnad och provomgång av Wolf, och en samling ändringar att underhålla tills Wolf själva
+har stödet. 8 provas här eftersom båda ändringarna påverkar när skrivbord startas om.
+1. **Ny plats utan att starta om Wolf.** Idag startas Wolf om när en plats läggs till (för att
+   platsens fasta klient i `config.toml` ska läsas in), och då stängs alla skrivbord. Ska
+   fungera utan att andra platser påverkas.
+9. **Moonlight-upplösning:** Wolf ändrar inte storlek på en lobby som körs. **Vald lösning:**
+   ändra storlek medan skrivbordet körs, via ett nytt API-anrop i vår Wolf-avbildning
+   (`woof-wolf`; gst-wayland-display klarar redan storleksbyte). Val **per plats**, "Låt
+   Moonlight ändra upplösningen": *Bara när ingen skärm är ansluten* (standard) / *Alltid* /
+   *Aldrig*.
+8. Startas ett skrivbord om medan en Moonlight-klient är ansluten bryts klientens ström; den
+   får ansluta igen. **Beslut (Andreas):** det är okej att ansluta igen, så länge man släpps in
+   direkt och allt annat fungerar. Ingen automatisk återanslutning; kontrollera att en ny
+   anslutning efter omstart går in direkt (se Att prova).
+
+### Steg 3: enheter in i skrivborden
+Samma mekanism (enheter och säkerhetsprofil för skrivbordscontainrarna). Vibration via
+Moonlight provas samtidigt, så att riktiga lokala kontroller och Moonlights virtuella fungerar
+bredvid varandra.
 7c. **Lokala handkontroller direkt in i skrivbordet** (Andreas val 2026-12-22, alternativ a):
     i stället för att woof-seatd översätter kontrollen till Moonlight-inmatning (virtuell
     Xbox-kontroll) skickas den riktiga kontrollens enheter (`event` och `hidraw`) in i platsens
@@ -315,44 +332,44 @@ något är klart.
     container som redan körs (inkoppling, urkoppling, flytt mellan platser); undersök om
     Wolfs mekanism för sina virtuella enheter kan återanvändas. Tangentbord och möss fortsätter
     som idag. Valdes före alternativet att bara skicka tillbaka vibrationen.
+11. `/dev/fuse` saknas i skrivborden, så filväljaren i Flatpak-program når inte alla filer.
+    **Vald lösning:** ge skrivbordscontainrarna `/dev/fuse` så att dokumentportalen fungerar
+    som på en vanlig dator (kan kräva justerad säkerhetsprofil; provas).
+7b. **Vibration i handkontroller via Moonlight:** kontroller som ansluts via Moonlight ska
+    vibrera som vanligt (Wolf skickar vibrationen tillbaka till klienten). Kontrollera att det
+    fungerar även när Moonlight-klienten är ansluten till en plats skrivbord (lobby), och rätta
+    om inte.
 
-**Kända fel**
-8. Startas ett skrivbord om medan en Moonlight-klient är ansluten bryts klientens ström; den
-   får ansluta igen. **Beslut (Andreas):** det är okej att ansluta igen, så länge man släpps in
-   direkt och allt annat fungerar. Ingen automatisk återanslutning; kontrollera att en ny
-   anslutning efter omstart går in direkt (se Att prova).
-9. **Moonlight-upplösning:** Wolf ändrar inte storlek på en lobby som körs. **Vald lösning:**
-   ändra storlek medan skrivbordet körs, via ett nytt API-anrop i vår Wolf-avbildning
-   (`woof-wolf`; gst-wayland-display klarar redan storleksbyte). Val **per plats**, "Låt
-   Moonlight ändra upplösningen": *Bara när ingen skärm är ansluten* (standard) / *Alltid* /
-   *Aldrig*.
+### Steg 4: grafikkort och bildväg (störst; hybriddelen kräver Andreas laptop)
+10 och 3 skriver båda om visningen; 4 och 7 är samma val från två håll; 5 ligger i samma
+inställningar; 6 behövs för att välja kort och varna. 16 visas där drivrutin och kort ändå visas.
 10. Bredder som inte går jämnt ut (GStreamer 1.26 i Wolf och 1.28 på värden: `GstVideoMeta`
     kan inte läsas). **Vald lösning:** visningen på värden körs i en container från
     `woof-wolf`-avbildningen, så att båda sidor alltid har samma GStreamer (även när Fedora
     byter version). Att uppdatera GStreamer i Wolf valdes bort: felet kommer tillbaka vid
     nästa Fedora-byte, kräver eget bygge av Games on Whales GStreamer-kedja och risk för nya
     fel i Wolf.
-11. `/dev/fuse` saknas i skrivborden, så filväljaren i Flatpak-program når inte alla filer.
-    **Vald lösning:** ge skrivbordscontainrarna `/dev/fuse` så att dokumentportalen fungerar
-    som på en vanlig dator (kan kräva justerad säkerhetsprofil; provas).
-12. Platstabellen i webbgränssnittet är bredare än sin ruta. **Vald lösning:** tabellen kan
-    rullas i sidled inom rutan.
-13. AirPlay-mottagare på wifi (NAT) stöds inte. **Vald lösning:** en plats i taget kan vara
-    AirPlay 2-mottagare på wifi, vald i webbgränssnittet; den använder datorns adress.
+3. **Hybriddatorer** (Intel + Nvidia, AMD + Nvidia, valfri kombination) och datorer med bara
+   Intel. Bilden ska gå direkt mellan grafikkorten när det behövs, utan extra kopior i RAM.
+   Hör ihop med: lokal bild på AMD/Intel (DMABuf-vägen har bara en ruta och flimrar; CUDA
+   finns bara på Nvidia) och reservväg när skärm och rendering sitter på olika kort.
+4. **Grafikkort per plats**, oberoende av fysisk skärm. Lägen: Automatiskt / visst kort /
+   Ingen styrning. Sätter lobbyns `wayland_render_node`/`runner_render_node` och
+   PRIME-variabler (`__NV_PRIME_RENDER_OFFLOAD`, `__GLX_VENDOR_LIBRARY_NAME`,
+   `__VK_LAYER_NV_optimus`, `DRI_PRIME`/`MESA_VK_DEVICE_SELECT`) i runnern.
+7. Ev. välja Sways huvudkort (`WLR_DRM_DEVICES`) automatiskt efter var skärmarna sitter.
+5. **Val av kodningskort för Moonlight** (`WOLF_ENCODER_NODE`), t.ex. Intel QuickSync.
+6. **Visa VRAM/RAM-användning** och varna när det börjar bli fullt.
+16. **Förslag, inte godkänt:** varning i webbgränssnittet om Secure Boot är på (Nvidia-drivrutinen laddas då inte och
+    Sway kör på firmware-bildbufferten, "Unknown"-skärm).
 
-**Att prova**
-14. Omstart av hela datorn med allt inbyggt i systemavbildningen (fast IP-pod, Nvidia, ljud,
-    `woof-wolf`).
+### Provning efter varje steg
 15. Steam-spel från start till slut; att dedup verkligen startar vid tomgång; riktig mikrofon;
     riktig skärmkabel in/ur; Moonlight med riktig klient för användare utan plats; att
     Moonlight släpps in direkt efter att skrivbordet startats om; reserven
     när routern inte svarar på DHCP; skärmsläckaren och spel som själva döljer pekaren.
 
-**Förslag (inte godkända)**
-16. Varning i webbgränssnittet om Secure Boot är på (Nvidia-drivrutinen laddas då inte och
-    Sway kör på firmware-bildbufferten, "Unknown"-skärm).
-
-**Idéer (inte beställda)**
+### Idéer (inte beställda)
 17. Grafikläge för MUX (envycontrol/supergfxctl), "gäller efter omstart". **Pausad** (Andreas
     kör alltid hybridläge; punkt 3 ska fungera bra i hybridläge).
 18. Utökat skrivbord över flera skärmar för en plats (kräver ändringar i Wolf: flera
@@ -408,3 +425,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Att-göra samlat i en lista; nytt: ny plats utan omstart av Wolf, raop bort i hela projektet. |
 | 2026-12-22 | Lösningar valda för kända fel 8–13 (8: återanslutning räcker, 9: storleksbyte i Wolf med val per plats, 10: visning med Wolfs GStreamer, 11: /dev/fuse, 12: rullning, 13: en AirPlay-plats på wifi). |
 | 2026-12-22 | Beställt: vibration via Moonlight (7b) och lokala handkontroller direkt in i skrivbordet (7c). |
+| 2026-12-22 | Att-göra-listan ordnad i steg (grundprov, snabba vinster, Wolf, enheter, grafikkort). Paus: Andreas har inte tillgång till datorn. |
