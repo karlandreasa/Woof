@@ -17,6 +17,8 @@
 #   omförhandling ge 1/2147483647, som den lokala visningen inte klarar.
 # - tidsstampel.patch (Wolf): inställningen real_timestamps, som skickar bildernas riktiga tider till
 #   Moonlight. Av från början; woof-seatd skriver den i Wolfs config.toml.
+# - forsta-bilden.patch (Wolf): numrera bilderna från 1 som Moonlight gör. Med 0 kastar klienten den första
+#   hela bilden och visar svart tills den ber om en ny, efter 120 bilder.
 # - frankoppling.patch (Wolf): en klient som kopplar från inne i ett skrivbord skadar annars Wolf.
 # - platsklient.patch (Wolf): API-anropet clients/add, så att en ny plats kan läggas till utan att
 #   Wolf startas om och alla skrivbord avslutas.
@@ -76,9 +78,9 @@ RUN cmake -B/bygge -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_STANDARD=20 -DC
 RUN ninja -C /bygge ${JOBS:+-j${JOBS}} wolf
 # frankoppling: en klient som kopplar från inne i ett skrivbord skadade Wolf (punkt 26 i arbetsloggen).
 COPY wolf/frankoppling.patch wolf/vrr-wolf.patch wolf/platsklient.patch wolf/storlek-wolf.patch \
-    wolf/tidsstampel.patch /tmp/
+    wolf/tidsstampel.patch wolf/forsta-bilden.patch /tmp/
 RUN git apply /tmp/frankoppling.patch /tmp/vrr-wolf.patch /tmp/platsklient.patch /tmp/storlek-wolf.patch \
-        /tmp/tidsstampel.patch \
+        /tmp/tidsstampel.patch /tmp/forsta-bilden.patch \
     && ninja -C /bygge ${JOBS:+-j${JOBS}} wolf
 
 # Samma källkod som i GSTREAMER_IMAGE.

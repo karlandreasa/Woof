@@ -525,25 +525,38 @@ här eftersom båda ändringarna påverkar när skrivbord startas om. 23 sist oc
     - **Inte provat:** om bilden blir jämnare i en riktig Moonlight. Avgör sedan om den ska vara på från
       början. Stämpeln börjar om efter 13 timmars ström (32 bitar i 90 kHz).
 
-### Steg 4: enheter in i skrivborden
-Samma mekanism (enheter och säkerhetsprofil för skrivbordscontainrarna). Vibration via
-Moonlight provas samtidigt, så att riktiga lokala kontroller och Moonlights virtuella fungerar
-bredvid varandra.
-7c. **Lokala handkontroller direkt in i skrivbordet** (Andreas val 2026-12-22, alternativ a):
-    i stället för att woof-seatd översätter kontrollen till Moonlight-inmatning (virtuell
-    Xbox-kontroll) skickas den riktiga kontrollens enheter (`event` och `hidraw`) in i platsens
-    container. Spel och Steam ser den riktiga kontrollen: vibration, gyro, pekyta, lampor och
-    Steam Input som på en vanlig dator. Kräver att enheter kan läggas till och tas bort i en
-    container som redan körs (inkoppling, urkoppling, flytt mellan platser); undersök om
-    Wolfs mekanism för sina virtuella enheter kan återanvändas. Tangentbord och möss fortsätter
-    som idag. Valdes före alternativet att bara skicka tillbaka vibrationen.
-11. `/dev/fuse` saknas i skrivborden, så filväljaren i Flatpak-program når inte alla filer.
-    **Vald lösning:** ge skrivbordscontainrarna `/dev/fuse` så att dokumentportalen fungerar
-    som på en vanlig dator (kan kräva justerad säkerhetsprofil; provas).
-7b. **Vibration i handkontroller via Moonlight:** kontroller som ansluts via Moonlight ska
-    vibrera som vanligt (Wolf skickar vibrationen tillbaka till klienten). Kontrollera att det
-    fungerar även när Moonlight-klienten är ansluten till en plats skrivbord (lobby), och rätta
-    om inte.
+### Steg 4: enheter in i skrivborden (klart i kod 2026-12-23)
+7c. **Lokala handkontroller direkt in i skrivbordet: klart 2026-12-23** (Andreas val, alternativ a).
+    `seatd/src/pad.rs`: kontrollens alla enheter (`event`, `js`, `hidraw`) och deras udev-uppgifter läggs in
+    i platsens container med `podman exec` och `fake-udev`, som Wolf gör med sina virtuella kontroller.
+    woof-seatd läser bara med (för skärmsläckning och "identifiera") och tar inte över kontrollen.
+    Den gamla översättningen till en virtuell Xbox-kontroll är borttagen.
+    - **Provat på VM:en** med låtsade USB-kontroller (DualSense via `uhid`, Xbox One via `uinput`) och
+      SDL3 som lyssnare i skrivbordet: riktigt namn, gyro, pekyta, lampa, knappar och vibration;
+      inne på 1–2 s; kommer tillbaka när skrivbordet startas om (4–5 s) och när woof-seatd startas om;
+      flytt till annan plats (4–7 s); urdragning; samtidigt med en kontroll via Moonlight, var och en
+      med sin egen vibration. Den andra platsen ser aldrig kontrollen.
+    - Styrplattor är avstängda i värdens Sway, annars flyttar DualSense-pekytan muspekaren på skärmen.
+    - **Inte provat:** riktiga kontroller (USB, Bluetooth, Xbox-dongel) och Steam.
+    - **Vid flytt** av en inkopplad kontroll får spelet på den gamla platsen veta att den dragits ur. Ett
+      program som struntar i det kan läsa den tills det avslutas.
+    - **Obestämt (Andreas):** Steam Input kan bara göra om en kontroll till en virtuell Xbox-kontroll om
+      containern får `/dev/uinput`. Det ger program i skrivbordet möjlighet att skapa tangentbord och
+      möss på värden, så det är inte påslaget. Prova först vad Steam klarar utan.
+11. **`/dev/fuse` i skrivborden: klart 2026-12-23.** woof-seatd lägger till enheten i skrivbordens
+    container, så att dokumentportalen startar. Ingen ändrad säkerhetsprofil behövdes. Provat på VM:en
+    i XFCE och KDE med en tillfällig användare och Flatpak-programmet Textredigerare: det når inte en
+    fil i hemmappen direkt, men via portalen, och ändringen hamnar i rätt fil. Skrivbord som redan
+    körs får det efter en omstart. **Inte provat:** att klicka i själva filväljaren.
+7b. **Vibration via Moonlight: provat 2026-12-23, fungerade redan.** Provat med en skärmlös klient
+    byggd av `moonlight-common-c` (samma protokollkod som i de riktiga klienterna): vibration som ett
+    program i skrivbordet startar når klienten för Xbox-, PlayStation- och Nintendo-kontroller, både
+    när kontrollen kopplas in före och efter att man gått in i skrivbordet. Urkoppling fungerar.
+    Prova med en riktig kontroll.
+30. **2 s svart bild vid varje Moonlight-anslutning: rättat 2026-12-23** (`forsta-bilden.patch`, hittat vid
+    provet av 7b). Wolf numrerade bilderna från 0 men Moonlight räknar från 1 och kastade den första
+    hela bilden; nästa kom först efter 120 bilder. Mätt med samma klient vid 60 Hz: första
+    användbara bilden efter 0,07 s i stället för 2,1 s. Felet finns i Wolf uppströms och kan skickas dit.
 
 ### Steg 5: grafikkort och bildväg (störst; hybriddelen kräver Andreas laptop)
 10 och 3 skriver båda om visningen; 4 och 7 är samma val från två håll; 5 ligger i samma
@@ -576,6 +589,7 @@ inställningar; 6 behövs för att välja kort och varna. 16 visas där drivruti
     när routern inte svarar på DHCP; skärmsläckaren och spel som själva döljer pekaren.
 
 ### Väntar på skärm och ljud (Andreas, om några dagar)
+- Handkontroller (7c, 7b): riktig kontroll i USB och Bluetooth, i spel och i Steam; vibration även via Moonlight.
 - Riktiga tidsstämplar (23): samma spel i Moonlight över wifi med kryssrutan av och på; är rörelserna jämnare?
 - Moonlight-klient med annan upplösning mot en plats med skärm, valet *alltid* (9): bilden på skärmen ska
   skalas medan klienten är ansluten och sedan bli som förut.
@@ -656,3 +670,4 @@ Se README → "Kända begränsningar".
 | 2026-12-23 | VRR (22) kodat och mätt med simulerad klient, av från början; provas på skärm senare. Fel bildstorlek vid byte av bildkälla rättat (28). Ny plats utan omstart av Wolf (1). |
 | 2026-12-23 | Skrivbord som körs följer Moonlight-klientens upplösning (9), val per plats. Provat med simulerad klient och låtsasskärm. |
 | 2026-12-23 | Riktiga tidsstämplar i Moonlight (23), av från början. Omstart av skrivbord under en klient provad (8). Steg 3 klart i kod. |
+| 2026-12-23 | Lokala handkontroller direkt in i skrivbordet (7c). `/dev/fuse` i skrivborden (11). Vibration via Moonlight provad (7b). Rättat 2 s svart bild vid anslutning (30). |

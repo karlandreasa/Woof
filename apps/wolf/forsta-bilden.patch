@@ -1,0 +1,72 @@
+diff --git a/src/moonlight-server/gst-plugin/gstrtpmoonlightpay_video.cpp b/src/moonlight-server/gst-plugin/gstrtpmoonlightpay_video.cpp
+index a7fddc6..32f788b 100644
+--- a/src/moonlight-server/gst-plugin/gstrtpmoonlightpay_video.cpp
++++ b/src/moonlight-server/gst-plugin/gstrtpmoonlightpay_video.cpp
+@@ -165,7 +165,8 @@ static void gst_rtp_moonlight_pay_video_init(gst_rtp_moonlight_pay_video *rtpmoo
+   rtpmoonlightpay_video->real_timestamps = false;
+ 
+   rtpmoonlightpay_video->cur_seq_number = 0;
+-  rtpmoonlightpay_video->frame_num = 0;
++  // Moonlight counts frames from 1 and drops anything older: starting at 0 loses the first IDR frame
++  rtpmoonlightpay_video->frame_num = 1;
+ }
+ 
+ void gst_rtp_moonlight_pay_video_set_property(GObject *object,
+diff --git a/tests/testGSTPlugin.cpp b/tests/testGSTPlugin.cpp
+index 79c2782..a71c4b6 100644
+--- a/tests/testGSTPlugin.cpp
++++ b/tests/testGSTPlugin.cpp
+@@ -178,7 +178,7 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "Create RTP VIDEO packets", "[GSTPlugin]
+     auto rtp_packet = reinterpret_cast<gst_moonlight_video::VideoRTPHeaders *>(first_packet.data());
+ 
+     REQUIRE(rtp_packet->packet.flags == FLAG_CONTAINS_PIC_DATA + FLAG_SOF);
+-    REQUIRE(rtp_packet->packet.frameIndex == 0);
++    REQUIRE(rtp_packet->packet.frameIndex == 1);
+     REQUIRE(rtp_packet->packet.streamPacketIndex == 0);
+     REQUIRE(rtp_packet->rtp.sequenceNumber == boost::endian::native_to_big((uint16_t)0));
+ 
+@@ -199,7 +199,7 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "Create RTP VIDEO packets", "[GSTPlugin]
+     auto rtp_packet = reinterpret_cast<gst_moonlight_video::VideoRTPHeaders *>(second_packet.data());
+ 
+     REQUIRE(rtp_packet->packet.flags == FLAG_CONTAINS_PIC_DATA + FLAG_EOF);
+-    REQUIRE(rtp_packet->packet.frameIndex == 0);
++    REQUIRE(rtp_packet->packet.frameIndex == 1);
+     REQUIRE(rtp_packet->packet.streamPacketIndex == 0x100);
+     REQUIRE(rtp_packet->rtp.sequenceNumber == boost::endian::native_to_big((uint16_t)1));
+ 
+@@ -218,7 +218,7 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "Create RTP VIDEO packets", "[GSTPlugin]
+       auto rtp_packet = reinterpret_cast<gst_moonlight_video::VideoRTPHeaders *>(first_packet.data());
+ 
+       REQUIRE(rtp_packet->packet.flags == FLAG_CONTAINS_PIC_DATA + FLAG_SOF);
+-      REQUIRE(rtp_packet->packet.frameIndex == 0);
++      REQUIRE(rtp_packet->packet.frameIndex == 1);
+       REQUIRE(rtp_packet->packet.streamPacketIndex == 0);
+       REQUIRE(rtp_packet->rtp.sequenceNumber == boost::endian::native_to_big((uint16_t)0));
+ 
+@@ -244,7 +244,7 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "Create RTP VIDEO packets", "[GSTPlugin]
+       auto rtp_packet = reinterpret_cast<gst_moonlight_video::VideoRTPHeaders *>(second_packet.data());
+ 
+       REQUIRE(rtp_packet->packet.flags == FLAG_CONTAINS_PIC_DATA + FLAG_EOF);
+-      REQUIRE(rtp_packet->packet.frameIndex == 0);
++      REQUIRE(rtp_packet->packet.frameIndex == 1);
+       REQUIRE(rtp_packet->packet.streamPacketIndex == 0x100);
+       REQUIRE(rtp_packet->rtp.sequenceNumber == boost::endian::native_to_big((uint16_t)1));
+ 
+@@ -261,7 +261,7 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "Create RTP VIDEO packets", "[GSTPlugin]
+       auto third_packet = gst_buffer_copy_content(gst_buffer_list_get(rtp_packets, 2));
+       auto rtp_packet = reinterpret_cast<gst_moonlight_video::VideoRTPHeaders *>(third_packet.data());
+ 
+-      REQUIRE(rtp_packet->packet.frameIndex == 0);
++      REQUIRE(rtp_packet->packet.frameIndex == 1);
+       REQUIRE(rtp_packet->rtp.sequenceNumber == boost::endian::native_to_big((uint16_t)2));
+ 
+       // FEC additional info
+@@ -274,7 +274,7 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "Create RTP VIDEO packets", "[GSTPlugin]
+       auto fourth_packet = gst_buffer_copy_content(gst_buffer_list_get(rtp_packets, 3));
+       auto rtp_packet = reinterpret_cast<gst_moonlight_video::VideoRTPHeaders *>(fourth_packet.data());
+ 
+-      REQUIRE(rtp_packet->packet.frameIndex == 0);
++      REQUIRE(rtp_packet->packet.frameIndex == 1);
+       REQUIRE(rtp_packet->rtp.sequenceNumber == boost::endian::native_to_big((uint16_t)3));
+ 
+       // FEC additional info

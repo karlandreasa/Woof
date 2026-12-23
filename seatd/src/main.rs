@@ -14,6 +14,7 @@ mod keymap;
 mod login;
 mod mic;
 mod packets;
+mod pad;
 mod priority;
 mod seatnet;
 mod secret;

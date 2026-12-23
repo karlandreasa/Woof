@@ -27,7 +27,8 @@ USB-SSD och startar på vilken dator som helst, eller i en Proxmox-VM med eget g
 - **Ljud** till skärmens HDMI/DP-ljud (eller valfri utgång) per plats.
 - **VRR** (variabel uppdateringsfrekvens) per plats: bilden följer spelets takt, både på en
   FreeSync/G-Sync Compatible-skärm och i Moonlight. Av från början.
-- **Handkontroller** per plats (emuleras som Xbox-kontroller).
+- **Handkontroller** per plats: spel och Steam ser den riktiga kontrollen, med vibration, gyro, pekyta
+  och lampor. Även handkontroller via Moonlight vibrerar.
 - **Användare** med egna filer, eget Steam och eget skrivbord. Logga in som vem som helst från en
   Moonlight-klient, med sifferkod, lösenord eller ingetdera. Samma användare på en plats och i
   Moonlight ger samma skrivbord.
@@ -249,7 +250,7 @@ mot Wolfs API, visarens bildformat, lobby-anslutningen och nätverket.
 - **Dedup** kräver att disken installerats med btrfs (installationsskriptet och qcow2 gör det;
   i ISO-installationen väljer du Btrfs själv). zstd-komprimering slås på automatiskt vid start
   när systemdisken är btrfs.
-- **Inte med än:** webbkamera och mikrofon per plats, vibration i handkontroller, VRAM-varning.
+- **Inte med än:** webbkamera och mikrofon per plats, VRAM-varning.
 - **Wolfs zero-copy är avstängt** (`WOLF_USE_ZERO_COPY=FALSE`) för att lokala skärmar ska få
   bildrutorna i vanligt minne. Det kostar lite CPU, även för Moonlight.
 - **Secure Boot** måste vara avstängt.

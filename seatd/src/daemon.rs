@@ -15,6 +15,7 @@ use crate::input::{self, DeviceCtx, DeviceInfo, Hotkey, Outgoing, Rule};
 use crate::login;
 use crate::mic;
 use crate::packets;
+use crate::pad;
 use crate::priority;
 use crate::seatnet;
 use crate::sound;
@@ -26,7 +27,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -175,7 +176,8 @@ struct SeatRt {
     sink: Option<String>,
     session: Arc<Mutex<Option<String>>>,
     tx: Sender<Outgoing>,
-    pad_mask: Arc<AtomicU16>,
+    /// Skrivbordets container, dit platsens handkontroller kopplas.
+    desktop: pad::Desktop,
     restarts: u32,
     /// Väntar på att skrivbordsavbildningen hämtas.
     pulling: bool,
@@ -195,7 +197,6 @@ struct DevRt {
     stop: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     activity: Arc<AtomicU64>,
-    pad: Option<u16>,
 }
 
 pub struct Daemon {
@@ -1144,6 +1145,10 @@ impl Daemon {
             wolf::apply_env(&mut env, &[format!("TZ={}", self.cfg.desktop.timezone)]);
             runner["env"] = Value::Array(env);
             wolf::apply_network(runner, network)?;
+            // Dokumentportalen: filväljaren i Flatpak-program lämnar över filer den vägen.
+            if Path::new("/dev/fuse").exists() {
+                wolf::add_device(runner, "/dev/fuse");
+            }
         }
         Ok(())
     }
@@ -1496,7 +1501,7 @@ impl Daemon {
                 size: None,
                 session,
                 tx,
-                pad_mask: Arc::new(AtomicU16::new(0)),
+                desktop: pad::Desktop::default(),
                 restarts: 0,
                 pulling: false,
                 last_viewer_launch: Instant::now(),
@@ -2304,6 +2309,12 @@ impl Daemon {
         // Städa bort trådar som avslutats (enheten urkopplad eller flyttad).
         self.devices.retain(|_, d| !d.done.load(Ordering::SeqCst));
 
+        for s in &self.seats {
+            *s.desktop.lock().unwrap() = s
+                .lobby_id
+                .as_ref()
+                .map(|id| format!("WoofSeat-{}_{id}", s.cfg.name));
+        }
         let rules = self.seat_rules();
         for info in input::scan() {
             if self.devices.contains_key(&info.path) {
@@ -2313,20 +2324,6 @@ impl Daemon {
                 continue;
             };
             let seat = &self.seats[idx];
-            let pad = if info.gamepad {
-                let used: HashSet<u16> = self
-                    .devices
-                    .values()
-                    .filter(|d| d.seat == seat.cfg.name)
-                    .filter_map(|d| d.pad)
-                    .collect();
-                match (0..16).find(|n| !used.contains(n)) {
-                    Some(n) => Some(n),
-                    None => continue,
-                }
-            } else {
-                None
-            };
             log::info!(
                 "{} ({}, {}) -> plats '{}'",
                 info.name,
@@ -2343,8 +2340,13 @@ impl Daemon {
                 hotkeys: self.hotkey_tx.clone(),
                 stop: stop.clone(),
                 activity: activity.clone(),
-                pad: pad.map(|n| (n, seat.pad_mask.clone())),
             };
+            let pad_ctx = info.gamepad.then(|| pad::PadCtx {
+                desktop: seat.desktop.clone(),
+                stop: stop.clone(),
+                service_stop: self.stop.clone(),
+                activity: activity.clone(),
+            });
             let (path, done2, global_stop, stop2) = (
                 info.path.clone(),
                 done.clone(),
@@ -2352,6 +2354,13 @@ impl Daemon {
                 stop.clone(),
             );
             std::thread::spawn(move || {
+                if let Some(ctx) = pad_ctx {
+                    if let Err(e) = pad::attach(&path, ctx) {
+                        log::info!("{} släppt: {e:#}", path.display());
+                    }
+                    done2.store(true, Ordering::SeqCst);
+                    return;
+                }
                 // Avslutas även när hela tjänsten stoppas.
                 let watcher_stop = stop2.clone();
                 std::thread::spawn(move || {
@@ -2376,7 +2385,6 @@ impl Daemon {
                     stop,
                     done,
                     activity,
-                    pad,
                 },
             );
         }

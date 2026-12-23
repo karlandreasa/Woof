@@ -486,6 +486,19 @@ pub fn apply_env(env: &mut Vec<Value>, locale_env: &[String]) {
     env.extend(locale_env.iter().map(|e| Value::String(e.clone())));
 }
 
+/// Ger en container tillgång till en av datorns enheter.
+pub fn add_device(runner: &mut Value, path: &str) {
+    let mut devices = runner["devices"].as_array().cloned().unwrap_or_default();
+    let known = devices
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|d| d.split(':').next() == Some(path));
+    if !known {
+        devices.push(json!(format!("{path}:{path}:mrw")));
+        runner["devices"] = Value::Array(devices);
+    }
+}
+
 /// Sätter nätverket i en runner-definition ("podman" = Podmans vanliga NAT).
 pub fn apply_network(runner: &mut Value, network: &str) -> Result<()> {
     let base = runner["base_create_json"]
@@ -740,6 +753,21 @@ mod tests {
         let c: Value = serde_json::from_str(r["base_create_json"].as_str().unwrap()).unwrap();
         assert!(c["HostConfig"].get("NetworkMode").is_none());
         assert!(c.get("NetworkingConfig").is_none());
+    }
+
+    #[test]
+    fn device_is_added_once() {
+        let mut r = json!({ "devices": ["/dev/x:/dev/x"] });
+        add_device(&mut r, "/dev/fuse");
+        add_device(&mut r, "/dev/fuse");
+        add_device(&mut r, "/dev/x");
+        assert_eq!(
+            r["devices"],
+            json!(["/dev/x:/dev/x", "/dev/fuse:/dev/fuse:mrw"])
+        );
+        let mut r = json!({});
+        add_device(&mut r, "/dev/fuse");
+        assert_eq!(r["devices"], json!(["/dev/fuse:/dev/fuse:mrw"]));
     }
 
     #[test]
