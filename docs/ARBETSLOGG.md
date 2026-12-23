@@ -509,17 +509,21 @@ här eftersom båda ändringarna påverkar när skrivbord startas om. 23 sist oc
      stående 1170×2532), 60 byten i rad utan minnesökning, VRR efter byte (47 bilder/s ger 47,0), och
      lokal visning på en låtsasskärm i Sway med *alltid*.
    - **Inte provat:** riktig Moonlight, riktig skärm, spel i helskärm under ett byte.
-8. Startas ett skrivbord om medan en Moonlight-klient är ansluten bryts klientens ström; den
-   får ansluta igen. **Beslut (Andreas):** det är okej att ansluta igen, så länge man släpps in
-   direkt och allt annat fungerar. Ingen automatisk återanslutning; kontrollera att en ny
-   anslutning efter omstart går in direkt (se Att prova).
-23. **Riktiga tidsstämplar i Moonlight-strömmen, valbart** (beställt 2026-12-22, **låg prioritet**:
-    görs bara om hela Wolf ändå byggs från källkod för 1 eller 9, och efter dem): Wolfs video-RTP har alltid tidsstämpel 0
-    (`gst-plugin/video.hpp`, `create_rtp_header`). Ny inställning i `rtpmoonlightpay_video`
-    (t.ex. `real-timestamps`) som sätter bildens PTS i 90 kHz. Kryssruta i webbgränssnittet, av
-    som standard; woof-seatd skriver den i paketerarens rad i Wolfs `config.toml`. Gäller efter
-    omstart av Wolf (varna i webbgränssnittet, skrivborden startas om). Nyttan beror på om
-    klienten använder tidsstämplarna; mät jämnheten i Moonlight före och efter.
+8. **Skrivbord som startas om medan en Moonlight-klient är inne: provat 2026-12-23, inget att rätta.**
+   Klientens ström bryts inte längre. Med automatisk inloggning är klienten inne i det nya skrivbordet
+   efter ungefär 5 s, i samma anslutning. Annars hamnar den på inloggningssidan. En ny anslutning går
+   in direkt, även strax efter omstarten. Provat med simulerad klient; prova med riktig Moonlight.
+23. **Riktiga tidsstämplar i Moonlight-strömmen: klart 2026-12-23, av från början.** Wolf skickade
+    alltid 0, och då gissar Moonlight bildens tid efter när den kom fram (`VideoDepacketizer.c`), så att
+    ryck i nätet blir ryck i bilden. Kryssruta under *Nätverk och Wolf*, `real_timestamps` i
+    `seats.toml`; startar om Wolf och alla skrivbord.
+    - *Wolf* (`tidsstampel.patch`): inställningen `real_timestamps` i `rtpmoonlightpay_video`.
+    - woof-seatd skriver den i `gstreamer.video.default_sink` i Wolfs `config.toml`, men bara om Wolf har
+      inställningen; annars skulle ingen Moonlight-ström starta.
+    - **Mätt på VM:en** i nätverkspaketen: samma stämpel i alla paket för en bild, aldrig bakåt när klienten
+      går in i ett skrivbord, 0,2 ms avdrift på 5,5 s, följer VRR (47 bilder/s ger 21,3 ms).
+    - **Inte provat:** om bilden blir jämnare i en riktig Moonlight. Avgör sedan om den ska vara på från
+      början. Stämpeln börjar om efter 13 timmars ström (32 bitar i 90 kHz).
 
 ### Steg 4: enheter in i skrivborden
 Samma mekanism (enheter och säkerhetsprofil för skrivbordscontainrarna). Vibration via
@@ -572,6 +576,7 @@ inställningar; 6 behövs för att välja kort och varna. 16 visas där drivruti
     när routern inte svarar på DHCP; skärmsläckaren och spel som själva döljer pekaren.
 
 ### Väntar på skärm och ljud (Andreas, om några dagar)
+- Riktiga tidsstämplar (23): samma spel i Moonlight över wifi med kryssrutan av och på; är rörelserna jämnare?
 - Moonlight-klient med annan upplösning mot en plats med skärm, valet *alltid* (9): bilden på skärmen ska
   skalas medan klienten är ansluten och sedan bli som förut.
 - Bild på skärmen och hörbart ljud via HDMI/DP efter omstart med 84d4f00.
@@ -650,3 +655,4 @@ Se README → "Kända begränsningar".
 | 2026-12-23 | Wolfs grafikminne växte med en bildruta per anslutning (27): rättat i bildytan, 40 av 40 varv oförändrat minne. |
 | 2026-12-23 | VRR (22) kodat och mätt med simulerad klient, av från början; provas på skärm senare. Fel bildstorlek vid byte av bildkälla rättat (28). Ny plats utan omstart av Wolf (1). |
 | 2026-12-23 | Skrivbord som körs följer Moonlight-klientens upplösning (9), val per plats. Provat med simulerad klient och låtsasskärm. |
+| 2026-12-23 | Riktiga tidsstämplar i Moonlight (23), av från början. Omstart av skrivbord under en klient provad (8). Steg 3 klart i kod. |

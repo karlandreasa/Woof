@@ -1,0 +1,151 @@
+diff --git a/src/moonlight-server/gst-plugin/gstrtpmoonlightpay_video.cpp b/src/moonlight-server/gst-plugin/gstrtpmoonlightpay_video.cpp
+index 4fae1af..a7fddc6 100644
+--- a/src/moonlight-server/gst-plugin/gstrtpmoonlightpay_video.cpp
++++ b/src/moonlight-server/gst-plugin/gstrtpmoonlightpay_video.cpp
+@@ -55,6 +55,11 @@ enum {
+    * Minimum number of FEC packages required by Moonlight
+    */
+   PROP_MIN_REQUIRED_FEC_PACKETS = 22,
++
++  /**
++   * If TRUE the RTP packets carry the time of the frame, otherwise 0
++   */
++  PROP_REAL_TIMESTAMPS = 23,
+ };
+ 
+ /* pad templates */
+@@ -135,6 +140,16 @@ static void gst_rtp_moonlight_pay_video_class_init(gst_rtp_moonlight_pay_videoCl
+                                                    2,
+                                                    G_PARAM_READWRITE));
+ 
++  g_object_class_install_property(
++      gobject_class,
++      PROP_REAL_TIMESTAMPS,
++      g_param_spec_boolean("real_timestamps",
++                           "real_timestamps",
++                           "If TRUE the RTP packets carry the time of the frame (90 kHz), otherwise 0 and "
++                           "the client goes by the time of arrival",
++                           FALSE,
++                           G_PARAM_READWRITE));
++
+   gobject_class->dispose = gst_rtp_moonlight_pay_video_dispose;
+   gobject_class->finalize = gst_rtp_moonlight_pay_video_finalize;
+ 
+@@ -147,6 +162,7 @@ static void gst_rtp_moonlight_pay_video_init(gst_rtp_moonlight_pay_video *rtpmoo
+ 
+   rtpmoonlightpay_video->fec_percentage = 20;
+   rtpmoonlightpay_video->min_required_fec_packets = 2;
++  rtpmoonlightpay_video->real_timestamps = false;
+ 
+   rtpmoonlightpay_video->cur_seq_number = 0;
+   rtpmoonlightpay_video->frame_num = 0;
+@@ -173,6 +189,9 @@ void gst_rtp_moonlight_pay_video_set_property(GObject *object,
+   case PROP_MIN_REQUIRED_FEC_PACKETS:
+     rtpmoonlightpay_video->min_required_fec_packets = g_value_get_int(value);
+     break;
++  case PROP_REAL_TIMESTAMPS:
++    rtpmoonlightpay_video->real_timestamps = g_value_get_boolean(value);
++    break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID(object, property_id, pspec);
+     break;
+@@ -197,6 +216,9 @@ void gst_rtp_moonlight_pay_video_get_property(GObject *object, guint property_id
+   case PROP_MIN_REQUIRED_FEC_PACKETS:
+     g_value_set_int(value, rtpmoonlightpay_video->min_required_fec_packets);
+     break;
++  case PROP_REAL_TIMESTAMPS:
++    g_value_set_boolean(value, rtpmoonlightpay_video->real_timestamps);
++    break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID(object, property_id, pspec);
+     break;
+diff --git a/src/moonlight-server/gst-plugin/gstrtpmoonlightpay_video.hpp b/src/moonlight-server/gst-plugin/gstrtpmoonlightpay_video.hpp
+index 949e375..9f8091b 100644
+--- a/src/moonlight-server/gst-plugin/gstrtpmoonlightpay_video.hpp
++++ b/src/moonlight-server/gst-plugin/gstrtpmoonlightpay_video.hpp
+@@ -25,6 +25,8 @@ struct _gst_rtp_moonlight_pay_video {
+   int fec_percentage;
+   int min_required_fec_packets;
+ 
++  bool real_timestamps;
++
+   u_int32_t cur_seq_number;
+   u_int32_t frame_num;
+ };
+diff --git a/src/moonlight-server/gst-plugin/video.hpp b/src/moonlight-server/gst-plugin/video.hpp
+index cc4904b..6138a2d 100644
+--- a/src/moonlight-server/gst-plugin/video.hpp
++++ b/src/moonlight-server/gst-plugin/video.hpp
+@@ -34,11 +34,21 @@ struct VideoShortHeader {
+ };
+ #pragma pack(pop)
+ 
++/**
++ * The time of the frame on the 90 kHz RTP clock, in network byte order; 0 if turned off or unknown
++ */
++static uint32_t rtp_timestamp(const gst_rtp_moonlight_pay_video &rtpmoonlightpay, GstBuffer *inbuf) {
++  if (!rtpmoonlightpay.real_timestamps || !GST_BUFFER_PTS_IS_VALID(inbuf)) {
++    return 0;
++  }
++  return boost::endian::native_to_big((uint32_t)gst_util_uint64_scale(GST_BUFFER_PTS(inbuf), 90000, GST_SECOND));
++}
++
+ /**
+  * Creates an RTP header and returns a GstBuffer to it
+  */
+ static GstBuffer *
+-create_rtp_header(const gst_rtp_moonlight_pay_video &rtpmoonlightpay, int packet_nr, int tot_packets) {
++create_rtp_header(const gst_rtp_moonlight_pay_video &rtpmoonlightpay, int packet_nr, int tot_packets, uint32_t timestamp) {
+   constexpr auto rtp_header_size = sizeof(VideoRTPHeaders);
+   GstBuffer *buf = gst_buffer_new_and_fill(rtp_header_size, 0x00);
+ 
+@@ -51,7 +61,7 @@ create_rtp_header(const gst_rtp_moonlight_pay_video &rtpmoonlightpay, int packet
+ 
+   packet->rtp.header = 0x80 | FLAG_EXTENSION;
+   packet->rtp.packetType = 0x00;
+-  packet->rtp.timestamp = 0x00;
++  packet->rtp.timestamp = timestamp;
+   packet->rtp.ssrc = 0x00;
+ 
+   uint32_t sequence_number = rtpmoonlightpay.cur_seq_number + packet_nr;
+@@ -123,7 +133,7 @@ static GstBufferList *generate_rtp_packets(const gst_rtp_moonlight_pay_video &rt
+     auto remaining = in_buf_size - begin;
+     auto packet_payload_size = MIN(remaining, payload_size);
+ 
+-    GstBuffer *rtp_packet = create_rtp_header(rtpmoonlightpay, packet_nr, tot_packets);
++    GstBuffer *rtp_packet = create_rtp_header(rtpmoonlightpay, packet_nr, tot_packets, rtp_timestamp(rtpmoonlightpay, inbuf));
+ 
+     GstBuffer *payload = gst_buffer_copy_region(inbuf, GST_BUFFER_COPY_ALL, begin, packet_payload_size);
+     rtp_packet = gst_buffer_append(rtp_packet, payload);
+@@ -145,6 +155,7 @@ static void update_fec_info(const gst_rtp_moonlight_pay_video &rtpmoonlightpay,
+                             int shard_idx,
+                             int data_shards,
+                             int fec_percentage,
++                            uint32_t timestamp,
+                             int block_index = 0,
+                             int last_block_index = 0) {
+   rtp_packet->packet.frameIndex = rtpmoonlightpay.frame_num;
+@@ -154,6 +165,7 @@ static void update_fec_info(const gst_rtp_moonlight_pay_video &rtpmoonlightpay,
+   rtp_packet->packet.multiFecFlags = 0x10;
+ 
+   rtp_packet->rtp.header = 0x80 | FLAG_EXTENSION;
++  rtp_packet->rtp.timestamp = timestamp;
+   uint32_t sequence_number = rtpmoonlightpay.cur_seq_number + shard_idx;
+   rtp_packet->rtp.sequenceNumber = boost::endian::native_to_big((uint16_t)sequence_number);
+ }
+@@ -242,6 +254,7 @@ static void generate_fec_packets(const gst_rtp_moonlight_pay_video &rtpmoonlight
+                     shard_idx,
+                     blocks.data_shards,
+                     blocks.fec_percentage,
++                    rtp_timestamp(rtpmoonlightpay, inbuf),
+                     block_index,
+                     last_block_index);
+     gst_copy_timestamps(inbuf, data_pkt);
+@@ -258,6 +271,7 @@ static void generate_fec_packets(const gst_rtp_moonlight_pay_video &rtpmoonlight
+                     shard_idx,
+                     blocks.data_shards,
+                     blocks.fec_percentage,
++                    rtp_timestamp(rtpmoonlightpay, inbuf),
+                     block_index,
+                     last_block_index);
+ 

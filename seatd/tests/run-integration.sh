@@ -27,7 +27,7 @@ mkdir -p "$T/bin" "$T/state" "$T/run" "$T/sockets" "$T/images" "$T/proc"
 cp "$HERE/fake-swaymsg" "$T/bin/swaymsg"
 cp "$HERE/fake-podman" "$T/bin/podman"
 mkdir -p "$T/wolf/cfg"
-printf 'config_version = 7\npaired_clients = []\n' > "$T/wolf/cfg/config.toml"
+printf 'config_version = 7\npaired_clients = []\n\n[gstreamer.video]\ndefault_sink = "queue ! rtpmoonlightpay_video name=moonlight_pay ! appsink"\n' > "$T/wolf/cfg/config.toml"
 
 write_config() {
     cat > "$T/seats.toml" <<EOF
@@ -203,6 +203,22 @@ post /api/seat/local '{"name":"plats2","on":true}'
 sleep 3
 check "plats2 lokal på igen" '[[ "$(seat_field plats2 local_on)" == True ]]'
 
+echo "== Riktiga tidsstämplar i Moonlight"
+stamps() { grep -c "rtpmoonlightpay_video real_timestamps=true" "$T/wolf/cfg/config.toml"; }
+restarts() { state | python3 -c "import json,sys; print(sum('tidsstämplar' in m and 'startar om Wolf' in m for m in json.load(sys.stdin)['messages']))"; }
+until_ok() { for _ in $(seq 40); do eval "$1" && return; sleep 0.5; done; return 1; }
+check "av från början" '[[ "$(stamps)" == 0 && "$(restarts)" == 0 ]]'
+post /api/wolf/timestamps '{"on":true}'
+check "på: skrivs i Wolfs konfiguration och Wolf startas om" 'until_ok "[[ \$(stamps) == 1 && \$(restarts) == 1 ]]"'
+touch "$FAKE_PODMAN_DIR/gammal-wolf"
+post /api/user/save '{"id":"","name":"Tid","app":"Skrivbord","login":"none"}'
+check "en Wolf utan inställningen får den inte" 'until_ok "[[ \$(stamps) == 0 ]] && state | grep -q \"saknar riktiga tidsstämplar\""'
+rm "$FAKE_PODMAN_DIR/gammal-wolf"
+post /api/user/delete '{"id":"tid","name":"Tid"}'
+post /api/wolf/timestamps '{"on":false}'
+sleep 5
+check "av igen" '[[ "$(stamps)" == 0 ]]'
+
 echo "== Moonlight ändrar upplösningen"
 resize_mode() { post /api/seats "$(state | python3 -c "import json,sys; s=[x['config'] for x in json.load(sys.stdin)['seats']]; [x.update(moonlight_resize=sys.argv[2]) for x in s if x['name']==sys.argv[1]]; print(json.dumps(s))" "$1" "$2")"; }
 sizes() { grep -a "^RESIZE Woof: $1 " "$MOCK_LOG" | sed 's/.* //' | xargs; }
@@ -234,11 +250,11 @@ post /api/seats "$(seats_json '[{"name":"plats4","user":"fyran","output":"HDMI-A
 sleep 5
 check "den nya platsen startar" '[[ "$(seat_field plats4 running)" == True ]]'
 check "bara ett nytt skrivbord, de andra rörs inte" '[[ "$(grep -ac LOBBY-CREATE "$MOCK_LOG")" == $((lobbies_before + 1)) ]]'
-check "Wolf startas inte om" '! state | grep -q "startar om Wolf" && grep -aq "clients/add.*woof-seat-plats4" "$MOCK_LOG"'
+check "Wolf startas inte om" '! state | grep -q "klienter i Wolfs konfiguration, startar om Wolf" && grep -aq "clients/add.*woof-seat-plats4" "$MOCK_LOG"'
 curl -s --unix-socket "$T/wolf.sock" http://localhost/mock/gammal >/dev/null
 post /api/seats "$(printf '%s' "$three" | sed 's/^\[/[{"name":"plats5","user":"fyran","output":"HDMI-A-9","local":false}, /')"
 sleep 9
-check "en Wolf utan anropet startas om i stället" 'state | grep -q "startar om Wolf" && grep -q woof-seat-plats5 "$T/wolf/cfg/config.toml"'
+check "en Wolf utan anropet startas om i stället" 'state | grep -q "klienter i Wolfs konfiguration, startar om Wolf" && grep -q woof-seat-plats5 "$T/wolf/cfg/config.toml"'
 post /api/seats "$three"
 sleep 3
 post /api/user/delete '{"id":"fyran","name":"Fyran"}'

@@ -143,6 +143,9 @@
     <span class="status" id="net"></span>
     <button class="danger" id="restartWolf">Starta om Wolf och alla skrivbord</button>
   </div>
+  <div class="row">
+    <label title="Moonlight visar bilden efter när den ritades i stället för när den kom fram. Kan ge jämnare rörelser, beroende på klienten."><input type="checkbox" id="realTs"> Riktiga tidsstämplar i Moonlight (kan ge jämnare bild). Startar om Wolf och alla skrivbord</label>
+  </div>
   <h3>Fjärrinloggning (SSH)</h3>
   <p class="hint">För felsökning, t.ex. med Claude Code. Logga in som <code>root</code> med en
   publik nyckel (en per rad, t.ex. innehållet i <code>~/.ssh/id_ed25519.pub</code>). Lösenord
@@ -391,7 +394,7 @@ function renderMoonlight() {
 function renderSettings() {
   if (!settingsLoaded && state.desktop && state.power) {
     $('#kb').value = state.desktop.keyboard; $('#tz').value = state.desktop.timezone; $('#kbv').value = state.desktop.keyboard_variant;
-    $('#lang').value = state.desktop.language; $('#pro').checked = state.desktop.hdmi_pro_audio;
+    $('#lang').value = state.desktop.language; $('#pro').checked = state.desktop.hdmi_pro_audio; $('#realTs').checked = state.real_timestamps;
     $('#screenOff').value = state.power.screen_off_minutes; $('#suspend').value = state.power.suspend_minutes;
     $('#dedup').checked = state.storage.dedup; $('#dedupMb').value = state.storage.dedup_hash_mb;
     $('#autoUpd').checked = state.updates_cfg.automatic; $('#winStart').value = state.updates_cfg.window_start;
@@ -511,6 +514,11 @@ $('#checkUpd').onclick = post('/api/updates/check', null, 'Söker…');
 $('#applyUpd').onclick = post('/api/updates/apply', null, 'Hämtar uppdateringar…');
 $('#reboot').onclick = async () => { if (confirm('Starta om datorn nu? Alla skrivbord stängs.')) post('/api/reboot', null, 'Startar om…')(); };
 $('#testpaket').onclick = async () => { if (confirm('Hämta och lägga in testpaketet? Webbgränssnittet startas om, och skrivborden om Wolf eller nätverket ändrats.')) post('/api/testpaket', null, 'Hämtar testpaket…')(); };
+$('#realTs').onchange = async e => {
+  const on = e.target.checked;
+  if (!confirm('Alla skrivbord (även Moonlight) stängs och startas om. Fortsätta?')) { e.target.checked = !on; return; }
+  try { await api('/api/wolf/timestamps', { on }); toast('Startar om Wolf…'); } catch (x) { e.target.checked = !on; toast(x.message, true); }
+};
 $('#restartWolf').onclick = async () => { if (confirm('Alla skrivbord (även Moonlight) stängs och startas om. Fortsätta?')) post('/api/wolf/restart', null, 'Startar om Wolf…')(); };
 $('#addCatalog').onclick = post('/api/apps/add', () => ({ name: $('#catalog').value }), 'Lägger till');
 let sshLoaded = false;

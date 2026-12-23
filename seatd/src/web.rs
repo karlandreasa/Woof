@@ -452,6 +452,18 @@ fn handle(
             let n: NameRequest = serde_json::from_str(body)?;
             cmd(&mut s, WebCommand::KickMoonlight(n.name))
         }
+        ("POST", "/api/wolf/timestamps") => {
+            #[derive(serde::Deserialize)]
+            struct Timestamps {
+                on: bool,
+            }
+            let t: Timestamps = serde_json::from_str(body)?;
+            s.update_cfg(|c| {
+                c.wolf.real_timestamps = t.on;
+                Ok(())
+            })?;
+            ok()
+        }
         ("POST", "/api/wolf/restart") => cmd(&mut s, WebCommand::RestartWolf),
         ("POST", "/api/apps/delete") => {
             let n: NameRequest = serde_json::from_str(body)?;

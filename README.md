@@ -174,6 +174,9 @@ valet. I Moonlight behöver klientens skärm VRR; stäng av V-Sync och bildjämn
 *Moonlight ändrar* bestämmer om skrivbordet får Moonlight-klientens upplösning medan det körs: bara
 när ingen skärm är ansluten (förvalt), alltid eller aldrig. Programmen fortsätter att köra.
 
+*Inställningar* → *Riktiga tidsstämplar i Moonlight* kan ge jämnare rörelser när nätet är ojämnt.
+Av från början; Wolf och alla skrivbord startas om när du ändrar.
+
 ### Användare
 *Användare* → *+ Ny användare*: namn, skrivbord och inloggning (*Sifferkod*, *Lösenord* eller
 *Ingen*). Sifferkoden kan skrivas som ett ord: "woof" blir 9663, som på en telefon. Ett namnbyte

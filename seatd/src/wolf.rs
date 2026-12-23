@@ -332,6 +332,43 @@ pub fn ensure_paired_clients(config_file: &Path, seats: &[String]) -> Result<boo
     Ok(true)
 }
 
+/// Slår på eller av riktiga tidsstämplar i Moonlight-strömmen, i raden som paketerar bilden i Wolfs
+/// config.toml. Returnerar sant om filen ändrades (Wolf måste startas om).
+pub fn set_real_timestamps(config_file: &Path, on: bool) -> Result<bool> {
+    const ELEMENT: &str = "rtpmoonlightpay_video";
+    const OPTION: &str = " real_timestamps=true";
+    let text = std::fs::read_to_string(config_file)
+        .with_context(|| format!("kan inte läsa {}", config_file.display()))?;
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .context("Wolfs config.toml går inte att tolka")?;
+    let Some(sink) = doc
+        .get_mut("gstreamer")
+        .and_then(|g| g.get_mut("video"))
+        .and_then(|v| v.get_mut("default_sink"))
+    else {
+        anyhow::ensure!(!on, "Wolfs config.toml saknar gstreamer.video.default_sink");
+        return Ok(false);
+    };
+    let old = sink.as_str().unwrap_or_default().to_string();
+    let mut new = old.replace(OPTION, "");
+    if on {
+        anyhow::ensure!(
+            new.contains(ELEMENT),
+            "hittar inte {ELEMENT} i Wolfs config.toml"
+        );
+        new = new.replacen(ELEMENT, &format!("{ELEMENT}{OPTION}"), 1);
+    }
+    if new == old {
+        return Ok(false);
+    }
+    *sink = toml_edit::value(new);
+    let tmp = config_file.with_extension("toml.woof-tmp");
+    std::fs::write(&tmp, doc.to_string())?;
+    std::fs::rename(&tmp, config_file)?;
+    Ok(true)
+}
+
 fn read_clients(
     config_file: &Path,
     seats: &[String],
@@ -703,6 +740,36 @@ mod tests {
         let c: Value = serde_json::from_str(r["base_create_json"].as_str().unwrap()).unwrap();
         assert!(c["HostConfig"].get("NetworkMode").is_none());
         assert!(c.get("NetworkingConfig").is_none());
+    }
+
+    #[test]
+    fn real_timestamps_can_be_turned_on_and_off() {
+        let dir = std::env::temp_dir().join(format!("woof-tid-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.toml");
+        let before = "# egen kommentar\n[gstreamer.video]\ndefault_sink = \"\"\"queue ! rtpmoonlightpay_video name=moonlight_pay payload_size={payload_size} !\nappsink name=wolf_udp_sink\n\"\"\"\n";
+        std::fs::write(&p, before).unwrap();
+        let sink = || {
+            let v: toml::Value = toml::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+            v["gstreamer"]["video"]["default_sink"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let original = sink();
+        assert!(!set_real_timestamps(&p, false).unwrap());
+        assert!(set_real_timestamps(&p, true).unwrap());
+        assert!(!set_real_timestamps(&p, true).unwrap());
+        assert!(sink().contains("rtpmoonlightpay_video real_timestamps=true name=moonlight_pay"));
+        assert!(set_real_timestamps(&p, false).unwrap());
+        assert_eq!(sink(), original);
+        assert!(std::fs::read_to_string(&p)
+            .unwrap()
+            .contains("# egen kommentar"));
+        std::fs::write(&p, "config_version = 7\n").unwrap();
+        assert!(!set_real_timestamps(&p, false).unwrap());
+        assert!(set_real_timestamps(&p, true).is_err());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

@@ -293,6 +293,18 @@ fn read_env(file: &Path, key: &str) -> Option<String> {
     })
 }
 
+/// Känner programmet i Wolf-containern till namnet på en egen ändring?
+fn wolf_has(name: &str) -> Result<bool> {
+    let status = Command::new("podman")
+        .args(["exec", "wolf", "grep", "-qF", name, "/wolf/wolf"])
+        .status()?;
+    match status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => anyhow::bail!("kunde inte kontrollera Wolf ({status})"),
+    }
+}
+
 /// Bredd, höjd och Hz som en Moonlight-klient har begärt. Orimliga värden ersätts.
 fn client_mode(session: &Value, or: (u32, u32, u32)) -> (u32, u32, u32) {
     let num = |k: &str, min: u64, max: u64, or: u32| {
@@ -466,6 +478,24 @@ impl Daemon {
         Ok(())
     }
 
+    /// Skriver valet av tidsstämplar till Wolfs konfiguration. Wolf läser den bara när den startar.
+    fn apply_timestamps(&mut self, config_file: &Path) -> Result<()> {
+        // En Wolf utan inställningen kan inte starta någon Moonlight-ström alls med den i raden.
+        let wanted = self.cfg.wolf.real_timestamps;
+        let on = wanted && wolf_has("real_timestamps")?;
+        if wanted && !on {
+            self.note("den här versionen av Wolf saknar riktiga tidsstämplar i Moonlight");
+        }
+        if wolf::set_real_timestamps(config_file, on)? {
+            self.note(format!(
+                "riktiga tidsstämplar i Moonlight {}, startar om Wolf",
+                if on { "på" } else { "av" }
+            ));
+            self.restart_wolf();
+        }
+        Ok(())
+    }
+
     /// Varje plats behöver en egen fast klient i Wolf för sin lokala session.
     fn prepare_wolf(&mut self) -> Result<()> {
         let names: Vec<String> = self.cfg.seats.iter().map(|s| s.name.clone()).collect();
@@ -476,6 +506,9 @@ impl Daemon {
                 path.display()
             ));
             return Ok(());
+        }
+        if let Err(e) = self.apply_timestamps(&path) {
+            self.note(format!("Moonlights tidsstämplar: {e:#}"));
         }
         let missing = wolf::seats_without_client(&path, &names)?;
         if missing.is_empty() {
@@ -2587,6 +2620,7 @@ impl Daemon {
             "sinks": audio::selectable(&self.sinks, &own_airplay),
             "devices": devices,
             "desktop": self.cfg.desktop,
+            "real_timestamps": self.cfg.wolf.real_timestamps,
             "power": self.cfg.power,
             "updates_cfg": self.cfg.updates,
             "updates": upd,

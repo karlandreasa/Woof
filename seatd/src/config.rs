@@ -127,6 +127,9 @@ pub struct WolfConfig {
     pub video_port: u16,
     #[serde(default = "default_audio_port")]
     pub audio_port: u16,
+    /// Skicka bildernas riktiga tider till Moonlight. Kräver vår Wolf (`tidsstampel.patch`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub real_timestamps: bool,
 }
 
 impl Default for WolfConfig {
@@ -138,6 +141,7 @@ impl Default for WolfConfig {
             socket_dir: default_socket_dir(),
             video_port: default_video_port(),
             audio_port: default_audio_port(),
+            real_timestamps: false,
         }
     }
 }

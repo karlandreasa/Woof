@@ -9,5 +9,7 @@ case "$1 $2" in
   "pull --quiet") sleep 3; touch "$dir/$(key "$3")"; echo sha256:abc ;;
   # Containern som ringer inloggningstjänsten (se login_ask i run-integration.sh).
   "inspect -f") cat "$dir/login-name" ;;
+  # Kontroll av Wolfs egna ändringar: filen "gammal-wolf" gör Wolf till en utan dem.
+  "exec wolf") [[ ! -e "$dir/gammal-wolf" ]] ;;
   *) exit 0 ;;
 esac
