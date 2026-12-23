@@ -44,6 +44,8 @@
 <main>
 <div class="warn" id="pwWarn" style="display:none">Standardlösenordet används. Byt det under <a href="#inloggning" style="color:inherit">Webblösenord</a>.</div>
 
+<div class="warn" id="memWarn" style="display:none"></div>
+
 <section id="platser">
   <h2>Platser</h2>
   <p class="hint">Varje plats är ett eget skrivbord som alltid körs. Det kan visas på sin skärm (lokalt), via Moonlight eller båda samtidigt.
@@ -62,6 +64,7 @@
   </div>
   <h3>Just nu</h3>
   <table><thead><tr><th>Plats</th><th>Läge</th><th>Lokal skärm</th><th>Moonlight</th><th></th></tr></thead><tbody id="seatRuntime"></tbody></table>
+  <p class="hint" id="memory"></p>
 </section>
 
 <section id="anvandare">
@@ -416,6 +419,12 @@ function renderSettings() {
   $('#testpaketStatus').textContent = `woof-seatd: ${state.woof_version || '?'}` +
     (tp ? ` · ${tp.state === 'klart' ? '' : tp.state === 'fel' ? '⚠ ' : '⏳ '}${tp.message}` : '');
   ['#checkUpd', '#applyUpd'].forEach(b => $(b).disabled = !!u.running);
+  const gb = mb => (mb / 1024).toLocaleString('sv-SE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const mem = (state.memory || []).map(m => ({ full: m.full, text: `${m.name}: ${gb(m.used_mb)} av ${gb(m.total_mb)} GB` }));
+  $('#memory').textContent = mem.map(m => m.text).join(' · ');
+  const full = mem.filter(m => m.full);
+  $('#memWarn').style.display = full.length ? '' : 'none';
+  $('#memWarn').textContent = full.length ? `Minnet börjar ta slut. ${full.map(m => m.text).join(', ')}. Stäng något spel eller program.` : '';
   $('#log').innerHTML = [...state.messages, ...((u.log) || [])].reverse().map(m => `<li>${esc(m)}</li>`).join('');
 }
 

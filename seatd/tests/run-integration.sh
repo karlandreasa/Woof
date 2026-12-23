@@ -203,6 +203,9 @@ post /api/seat/local '{"name":"plats2","on":true}'
 sleep 3
 check "plats2 lokal på igen" '[[ "$(seat_field plats2 local_on)" == True ]]'
 
+echo "== Minne"
+check "arbetsminnet visas" 'state | python3 -c "import json,sys; m=json.load(sys.stdin)[\"memory\"]; assert m[0][\"name\"]==\"Arbetsminne\" and 0 < m[0][\"used_mb\"] < m[0][\"total_mb\"]"'
+
 echo "== Riktiga tidsstämplar i Moonlight"
 stamps() { grep -c "rtpmoonlightpay_video real_timestamps=true" "$T/wolf/cfg/config.toml"; }
 restarts() { state | python3 -c "import json,sys; print(sum('tidsstämplar' in m and 'startar om Wolf' in m for m in json.load(sys.stdin)['messages']))"; }

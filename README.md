@@ -250,7 +250,7 @@ mot Wolfs API, visarens bildformat, lobby-anslutningen och nätverket.
 - **Dedup** kräver att disken installerats med btrfs (installationsskriptet och qcow2 gör det;
   i ISO-installationen väljer du Btrfs själv). zstd-komprimering slås på automatiskt vid start
   när systemdisken är btrfs.
-- **Inte med än:** webbkamera och mikrofon per plats, VRAM-varning.
+- **Inte med än:** webbkamera och mikrofon per plats.
 - **Wolfs zero-copy är avstängt** (`WOLF_USE_ZERO_COPY=FALSE`) för att lokala skärmar ska få
   bildrutorna i vanligt minne. Det kostar lite CPU, även för Moonlight.
 - **Secure Boot** måste vara avstängt.

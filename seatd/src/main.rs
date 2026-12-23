@@ -12,6 +12,7 @@ mod daemon;
 mod input;
 mod keymap;
 mod login;
+mod memory;
 mod mic;
 mod packets;
 mod pad;

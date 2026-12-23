@@ -13,6 +13,7 @@ use crate::audio;
 use crate::config::{self, Config, MoonlightResize, SeatConfig, MOONLIGHT_SEAT};
 use crate::input::{self, DeviceCtx, DeviceInfo, Hotkey, Outgoing, Rule};
 use crate::login;
+use crate::memory;
 use crate::mic;
 use crate::packets;
 use crate::pad;
@@ -211,6 +212,7 @@ pub struct Daemon {
     hotkey_rx: Receiver<Hotkey>,
     stop: Arc<AtomicBool>,
     messages: Vec<String>,
+    memory: Vec<memory::Memory>,
     sinks: Vec<audio::Sink>,
     sources: Vec<audio::Sink>,
     /// Mikrofoner som skickas till skrivborden, per plats.
@@ -357,6 +359,7 @@ impl Daemon {
             hotkey_rx,
             stop,
             messages: vec![],
+            memory: Vec::new(),
             sinks: vec![],
             sources: vec![],
             mics: HashMap::new(),
@@ -437,6 +440,7 @@ impl Daemon {
                 let check = last_session_check.elapsed() >= Duration::from_secs(5);
                 if check {
                     last_session_check = Instant::now();
+                    self.check_memory();
                 }
                 if check {
                     self.check_outputs();
@@ -2147,6 +2151,20 @@ impl Daemon {
         }
     }
 
+    /// Läser av minnet och säger till en gång när något av det börjar ta slut.
+    fn check_memory(&mut self) {
+        let now = memory::read(&self.memory);
+        let before = std::mem::replace(&mut self.memory, now);
+        for m in self.memory.clone().iter().filter(|m| m.full) {
+            if !before.iter().any(|b| b.name == m.name && b.full) {
+                self.note(format!(
+                    "{} börjar ta slut: {} av {} MB används",
+                    m.name, m.used_mb, m.total_mb
+                ));
+            }
+        }
+    }
+
     /// Viloläge när ingen använt datorn på inställd tid.
     fn power_tick_slow(&mut self) {
         let mins = self.cfg.power.suspend_minutes as u64;
@@ -2628,6 +2646,7 @@ impl Daemon {
             "sinks": audio::selectable(&self.sinks, &own_airplay),
             "devices": devices,
             "desktop": self.cfg.desktop,
+            "memory": self.memory,
             "real_timestamps": self.cfg.wolf.real_timestamps,
             "power": self.cfg.power,
             "updates_cfg": self.cfg.updates,

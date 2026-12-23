@@ -561,13 +561,12 @@ här eftersom båda ändringarna påverkar när skrivbord startas om. 23 sist oc
 ### Steg 5: grafikkort och bildväg (störst; hybriddelen kräver Andreas laptop)
 10 och 3 skriver båda om visningen; 4 och 7 är samma val från två håll; 5 ligger i samma
 inställningar; 6 behövs för att välja kort och varna. 16 visas där drivrutin och kort ändå visas.
-10. Bredder som inte går jämnt ut (GStreamer 1.26 i Wolf och 1.28 på värden: `GstVideoMeta`
-    kan inte läsas). **Vald lösning:** visningen på värden körs i en container från
-    `woof-wolf`-avbildningen, så att båda sidor alltid har samma GStreamer (även när Fedora
-    byter version). Att uppdatera GStreamer i Wolf valdes bort: felet kommer tillbaka vid
-    nästa Fedora-byte, kräver eget bygge av Games on Whales GStreamer-kedja och risk för nya
-    fel i Wolf.
-    När visningen skrivs om: kontrollera att VRR (22) fortfarande fungerar.
+10. **Bredder som inte går jämnt ut: finns inte längre på Nvidia** (provat 2026-12-23). Felet hörde till den
+    gamla bildvägen (`unixfdsink`), som ersattes av CUDA. Prov med låtsasskärm i 1234×700, 1366×768,
+    1680×1050 och 1918×1078: rätt storlek i strömmen; 1234 och 1366 är granskade för ögat och hela.
+    **Förslag till Andreas:** bygg inte om visningen till en container nu (den valda lösningen); det
+    ändrar den lokala bilden utan nytta. Ta upp det igen om en ny Fedora-version får cudaipc att sluta
+    fungera, eller när AMD/Intel-vägen (3) byggs. Kontrollera då VRR (22).
 3. **Hybriddatorer** (Intel + Nvidia, AMD + Nvidia, valfri kombination) och datorer med bara
    Intel. Bilden ska gå direkt mellan grafikkorten när det behövs, utan extra kopior i RAM.
    Hör ihop med: lokal bild på AMD/Intel (DMABuf-vägen har bara en ruta och flimrar; CUDA
@@ -578,7 +577,11 @@ inställningar; 6 behövs för att välja kort och varna. 16 visas där drivruti
    `__VK_LAYER_NV_optimus`, `DRI_PRIME`/`MESA_VK_DEVICE_SELECT`) i runnern.
 7. Ev. välja Sways huvudkort (`WLR_DRM_DEVICES`) automatiskt efter var skärmarna sitter.
 5. **Val av kodningskort för Moonlight** (`WOLF_ENCODER_NODE`), t.ex. Intel QuickSync.
-6. **Visa VRAM/RAM-användning** och varna när det börjar bli fullt.
+6. **Visa VRAM/RAM-användning och varna: klart 2026-12-23** (`seatd/src/memory.rs`). Raden under *Just nu*,
+   läses var 5:e sekund. Varning överst på sidan och i händelserna från 90 %, borta igen under 85 %.
+   Nvidia via `nvidia-smi`, AMD via `mem_info_vram_*`; Intel har inget eget minne att visa. Ett sovande
+   grafikkort väcks inte. Provat på VM:en (RTX 3060) och varningen med påhittade siffror i webbläsaren;
+   AMD bara i enhetstest.
 16. **Förslag, inte godkänt:** varning i webbgränssnittet om Secure Boot är på (Nvidia-drivrutinen laddas då inte och
     Sway kör på firmware-bildbufferten, "Unknown"-skärm).
 
@@ -671,3 +674,4 @@ Se README → "Kända begränsningar".
 | 2026-12-23 | Skrivbord som körs följer Moonlight-klientens upplösning (9), val per plats. Provat med simulerad klient och låtsasskärm. |
 | 2026-12-23 | Riktiga tidsstämplar i Moonlight (23), av från början. Omstart av skrivbord under en klient provad (8). Steg 3 klart i kod. |
 | 2026-12-23 | Lokala handkontroller direkt in i skrivbordet (7c). `/dev/fuse` i skrivborden (11). Vibration via Moonlight provad (7b). Rättat 2 s svart bild vid anslutning (30). |
+| 2026-12-23 | Minnesanvändning och varning i webbgränssnittet (6). Udda bredder provade, felet finns inte kvar (10). |
