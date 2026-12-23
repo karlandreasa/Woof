@@ -1,0 +1,159 @@
+diff --git a/src/moonlight-server/api/api.hpp b/src/moonlight-server/api/api.hpp
+index 740c37d..09d710d 100644
+--- a/src/moonlight-server/api/api.hpp
++++ b/src/moonlight-server/api/api.hpp
+@@ -230,6 +230,7 @@ private:
+   void endpoint_LobbyJoin(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+   void endpoint_LobbyLeave(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+   void endpoint_LobbyStop(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
++  void endpoint_LobbyResize(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+ 
+   void endpoint_RunnerStart(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+ 
+diff --git a/src/moonlight-server/api/endpoints.cpp b/src/moonlight-server/api/endpoints.cpp
+index 91ec6fd..f7df3aa 100644
+--- a/src/moonlight-server/api/endpoints.cpp
++++ b/src/moonlight-server/api/endpoints.cpp
+@@ -542,6 +542,26 @@ void UnixSocketServer::endpoint_LobbyStop(const wolf::api::HTTPRequest &req, std
+   }
+ }
+ 
++void UnixSocketServer::endpoint_LobbyResize(const wolf::api::HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
++  auto event = rfl::json::read<events::ResizeLobbyEvent>(req.body);
++  if (!event) {
++    logs::log(logs::warning, "[API] Invalid event: {} - {}", req.body, event.error().what());
++    send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = event.error().what()}));
++    return;
++  }
++  auto lobbies = this->state_->app_state->lobbies->load();
++  if (auto err = check_lobby_pin(lobbies.get(), event->lobby_id, event->pin)) {
++    send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = err.value()}));
++    return;
++  }
++  if (event->width < 1 || event->height < 1 || event->refresh_rate < 1) {
++    send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "Invalid video mode"}));
++    return;
++  }
++  state_->app_state->event_bus->fire_event(immer::box<events::ResizeLobbyEvent>(event.value()));
++  send_http(socket, 200, rfl::json::write(GenericSuccessResponse{}));
++}
++
+ void UnixSocketServer::endpoint_RunnerStart(const wolf::api::HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
+   auto event = rfl::json::read<RunnerStartRequest>(req.body);
+   if (event) {
+diff --git a/src/moonlight-server/api/unix_socket_server.cpp b/src/moonlight-server/api/unix_socket_server.cpp
+index a8d1fe3..7447e75 100644
+--- a/src/moonlight-server/api/unix_socket_server.cpp
++++ b/src/moonlight-server/api/unix_socket_server.cpp
+@@ -304,6 +304,18 @@ UnixSocketServer::UnixSocketServer(boost::asio::io_context &io_context,
+           .handler = [this](auto req, auto socket) { endpoint_LobbyStop(req, socket); },
+       });
+ 
++  state_->http.add(
++      HTTPMethod::POST,
++      "/api/v1/lobbies/resize",
++      {
++          .summary = "Resize a lobby",
++          .description = "Change resolution and refresh rate of a running lobby",
++          .request_description = APIDescription{.json_schema = rfl::json::to_schema<events::ResizeLobbyEvent>()},
++          .response_description = {{200, {.json_schema = rfl::json::to_schema<GenericSuccessResponse>()}},
++                                   {500, {.json_schema = rfl::json::to_schema<GenericErrorResponse>()}}},
++          .handler = [this](auto req, auto socket) { endpoint_LobbyResize(req, socket); },
++      });
++
+   /**
+    * Utils
+    */
+diff --git a/src/moonlight-server/events/events.hpp b/src/moonlight-server/events/events.hpp
+index 5fa264e..5280598 100644
+--- a/src/moonlight-server/events/events.hpp
++++ b/src/moonlight-server/events/events.hpp
+@@ -197,6 +197,17 @@ struct LeaveLobbyEvent {
+   const std::size_t moonlight_session_id;
+ };
+ 
++/**
++ * Change the video mode of a running lobby; the connected sessions keep the size of their own stream
++ */
++struct ResizeLobbyEvent {
++  const std::string lobby_id;
++  const int width;
++  const int height;
++  const int refresh_rate;
++  std::optional<std::vector<short>> pin = std::nullopt;
++};
++
+ struct StopLobbyEvent {
+   const std::string lobby_id;
+   std::optional<std::vector<short>> pin = std::nullopt;
+@@ -357,6 +368,7 @@ using EventBusHandlers = dp::handler_registration<immer::box<PlugDeviceEvent>,
+                                                   immer::box<LeaveLobbyEvent>,
+                                                   immer::box<CreateLobbyEvent>,
+                                                   immer::box<StopLobbyEvent>,
++                                                  immer::box<ResizeLobbyEvent>,
+                                                   immer::box<SwitchStreamProducerEvents>,
+                                                   immer::box<DockerContainerCreated>,
+                                                   immer::box<DockerContainerStopped>>;
+@@ -378,6 +390,7 @@ using EventBusType = dp::event_bus<immer::box<PlugDeviceEvent>,
+                                    immer::box<LeaveLobbyEvent>,
+                                    immer::box<CreateLobbyEvent>,
+                                    immer::box<StopLobbyEvent>,
++                                   immer::box<ResizeLobbyEvent>,
+                                    immer::box<SwitchStreamProducerEvents>,
+                                    immer::box<DockerContainerCreated>,
+                                    immer::box<DockerContainerStopped>>;
+@@ -399,6 +412,7 @@ using EventsVariant = std::variant<immer::box<PlugDeviceEvent>,
+                                    immer::box<LeaveLobbyEvent>,
+                                    immer::box<CreateLobbyEvent>,
+                                    immer::box<StopLobbyEvent>,
++                                   immer::box<ResizeLobbyEvent>,
+                                    immer::box<SwitchStreamProducerEvents>,
+                                    immer::box<DockerContainerCreated>,
+                                    immer::box<DockerContainerStopped>>;
+diff --git a/src/moonlight-server/streaming/streaming.cpp b/src/moonlight-server/streaming/streaming.cpp
+index 5aa67c0..a5e40c6 100644
+--- a/src/moonlight-server/streaming/streaming.cpp
++++ b/src/moonlight-server/streaming/streaming.cpp
+@@ -101,7 +101,10 @@ void start_video_producer(const std::string &session_id,
+                           std::shared_ptr<events::EventBusType> event_bus,
+                           bool variable_refresh_rate) {
+   auto pipeline = fmt::format("waylanddisplaysrc name=wolf_wayland_source render_node={render_node}{vrr} ! "
+-                              "{buffer_format}, width={width}, height={height}, framerate={fps}/1 ! \n"    //
++                              "capsfilter name=wolf_video_mode "
++                              "caps=\"{buffer_format}, width={width}, height={height}, framerate={fps}/1, "
++                              // Without this, renegotiating picks the smallest ratio that the listeners accept
++                              "pixel-aspect-ratio=1/1\" ! \n"
+                               "interpipesink sync=true async=false name={session_id}_video max-buffers=1", //
+                               fmt::arg("buffer_format", buffer_format),
+                               fmt::arg("render_node", render_node),
+@@ -143,7 +146,29 @@ void start_video_producer(const std::string &session_id,
+           }
+         });
+ 
+-    return immer::array<immer::box<events::EventBusHandlers>>{std::move(stop_handler), std::move(stop_lobby_handler)};
++    auto resize_lobby_handler = event_bus->register_handler<immer::box<events::ResizeLobbyEvent>>(
++        [session_id, buffer_format, pipeline](const immer::box<events::ResizeLobbyEvent> &ev) {
++          if (ev->lobby_id != session_id) {
++            return;
++          }
++          auto caps_str = fmt::format("{}, width={}, height={}, framerate={}/1, pixel-aspect-ratio=1/1",
++                                      buffer_format,
++                                      ev->width,
++                                      ev->height,
++                                      ev->refresh_rate);
++          logs::log(logs::info, "[GSTREAMER] New video mode for {}: {}", session_id, caps_str);
++          // The new caps make the filter ask the Wayland source to renegotiate before its next frame
++          if (auto filter = gst_bin_get_by_name(GST_BIN(pipeline.get()), "wolf_video_mode")) {
++            auto caps = gst_caps_from_string(caps_str.c_str());
++            g_object_set(filter, "caps", caps, nullptr);
++            gst_caps_unref(caps);
++            gst_object_unref(filter);
++          }
++        });
++
++    return immer::array<immer::box<events::EventBusHandlers>>{std::move(stop_handler),
++                                                              std::move(stop_lobby_handler),
++                                                              std::move(resize_lobby_handler)};
+   });
+ }
+ 

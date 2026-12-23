@@ -171,6 +171,9 @@ på den lokala visningen, ser hur många Moonlight-klienter som är anslutna och
 *VRR* låter bilden följa spelets takt, upp till platsens Hz. Skrivbordet startas om när du ändrar
 valet. I Moonlight behöver klientens skärm VRR; stäng av V-Sync och bildjämning (frame pacing) där.
 
+*Moonlight ändrar* bestämmer om skrivbordet får Moonlight-klientens upplösning medan det körs: bara
+när ingen skärm är ansluten (förvalt), alltid eller aldrig. Programmen fortsätter att köra.
+
 ### Användare
 *Användare* → *+ Ny användare*: namn, skrivbord och inloggning (*Sifferkod*, *Lösenord* eller
 *Ingen*). Sifferkoden kan skrivas som ett ord: "woof" blir 9663, som på en telefon. Ett namnbyte

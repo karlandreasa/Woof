@@ -10,7 +10,7 @@
 
 use crate::airplay;
 use crate::audio;
-use crate::config::{self, Config, SeatConfig, MOONLIGHT_SEAT};
+use crate::config::{self, Config, MoonlightResize, SeatConfig, MOONLIGHT_SEAT};
 use crate::input::{self, DeviceCtx, DeviceInfo, Hotkey, Outgoing, Rule};
 use crate::login;
 use crate::mic;
@@ -169,6 +169,8 @@ struct SeatRt {
     video_socket: String,
     lobby_id: Option<String>,
     lobby_key: String,
+    /// Skrivbordets bredd, höjd och Hz just nu. None = okänt (det kördes redan när vi startade).
+    size: Option<(u32, u32, u32)>,
     /// Ljudutgången som valdes när den lokala visningen startade.
     sink: Option<String>,
     session: Arc<Mutex<Option<String>>>,
@@ -289,6 +291,21 @@ fn read_env(file: &Path, key: &str) -> Option<String> {
             })
             .filter(|v| !v.is_empty())
     })
+}
+
+/// Bredd, höjd och Hz som en Moonlight-klient har begärt. Orimliga värden ersätts.
+fn client_mode(session: &Value, or: (u32, u32, u32)) -> (u32, u32, u32) {
+    let num = |k: &str, min: u64, max: u64, or: u32| {
+        session[k]
+            .as_u64()
+            .filter(|v| (min..=max).contains(v))
+            .map_or(or, |v| v as u32)
+    };
+    (
+        num("video_width", 320, 7680, or.0),
+        num("video_height", 200, 4320, or.1),
+        num("video_refresh_rate", 24, 240, or.2),
+    )
 }
 
 impl Daemon {
@@ -879,6 +896,11 @@ impl Daemon {
             if joined || seen.elapsed() < Duration::from_secs(2) {
                 continue;
             }
+            // Storleken först, så att klienten får rätt bild direkt.
+            if let Ok(i) = self.seat_index(&seat) {
+                let info = sessions.iter().find(|s| s["client_id"] == id.as_str());
+                self.fit_to_client(i, info);
+            }
             match self.wolf.join_lobby(&lobby, &id, None) {
                 Ok(()) => log::info!("plats '{seat}': Moonlight-klient {id} ansluten"),
                 Err(e) => log::warn!("plats '{seat}': Moonlight-klient {id}: {e:#}"),
@@ -918,11 +940,12 @@ impl Daemon {
             }
             self.open_moonlight_seat(user, choice.or(saved), info);
         }
-        let seat = self
+        let idx = self
             .seats
             .iter()
-            .find(|s| s.cfg.user() == user)
+            .position(|s| s.cfg.user() == user)
             .context("skrivbordet kunde inte startas")?;
+        let seat = &self.seats[idx];
         if seat.pulling {
             return Ok(json!({
                 "wait": "Hämtar skrivbordet. Första gången kan det ta en stund…"
@@ -931,29 +954,61 @@ impl Daemon {
         let Some(lobby) = seat.lobby_id.clone() else {
             anyhow::bail!("skrivbordet kunde inte startas ({})", seat.status);
         };
+        self.fit_to_client(idx, Some(info));
         self.wolf.join_lobby(&lobby, session, None)?;
         log::info!(
             "plats '{}': {user} loggade in från {session}",
-            seat.cfg.name
+            self.seats[idx].cfg.name
         );
         Ok(json!({ "ok": true }))
     }
 
+    /// Ger platsens skrivbord klientens upplösning, om platsens val tillåter det. Utan klient får
+    /// det tillbaka skärmens; finns ingen skärm behåller det storleken till nästa klient.
+    fn fit_to_client(&mut self, idx: usize, client: Option<&Value>) {
+        let s = &self.seats[idx];
+        let own = (s.cfg.width, s.cfg.height, s.cfg.refresh);
+        let screen = s.output.is_some();
+        let follow = match s.cfg.moonlight_resize {
+            MoonlightResize::NoScreen => !screen,
+            MoonlightResize::Always => true,
+            MoonlightResize::Never => false,
+        };
+        let want = match client {
+            Some(c) if follow => client_mode(c, own),
+            None if follow && !screen => return,
+            _ => own,
+        };
+        let Some(lobby) = s.lobby_id.clone().filter(|_| s.size != Some(want)) else {
+            return;
+        };
+        let name = s.cfg.name.clone();
+        let known = s.size.is_some();
+        let pin = wolf::pin_digits(&s.cfg.pin);
+        // Även vid fel, så att det inte görs om var femte sekund.
+        self.seats[idx].size = Some(want);
+        match self.wolf.resize_lobby(&lobby, want, pin.as_deref()) {
+            Ok(()) if known => log::info!(
+                "plats '{name}': skrivbordet är nu {}x{}@{}",
+                want.0,
+                want.1,
+                want.2
+            ),
+            Ok(()) => {}
+            Err(e) => log::warn!("plats '{name}': kunde inte ändra skrivbordets storlek: {e:#}"),
+        }
+    }
+
     /// Startar ett skrivbord för en användare utan fysisk plats, i klientens upplösning.
     fn open_moonlight_seat(&mut self, user: &str, app: Option<String>, session: &Value) {
-        let num = |k: &str, min: u64, max: u64, or: u32| {
-            session[k]
-                .as_u64()
-                .filter(|v| (min..=max).contains(v))
-                .map_or(or, |v| v as u32)
-        };
+        let (width, height, refresh) = client_mode(session, (1920, 1080, 60));
         self.moonlight_seats.push(SeatConfig {
             name: format!("{MOONLIGHT_SEAT}{user}"),
             user: user.to_string(),
             output: String::new(),
-            width: num("video_width", 320, 7680, 1920),
-            height: num("video_height", 200, 4320, 1080),
-            refresh: num("video_refresh_rate", 24, 240, 60),
+            width,
+            height,
+            refresh,
             app,
             local: false,
             default: false,
@@ -1405,6 +1460,7 @@ impl Daemon {
                 output: out,
                 lobby_id: None,
                 lobby_key: String::new(),
+                size: None,
                 session,
                 tx,
                 pad_mask: Arc::new(AtomicU16::new(0)),
@@ -1528,6 +1584,7 @@ impl Daemon {
                     log::info!("plats '{name}': återanvänder skrivbordet {id}");
                     self.seats[idx].lobby_id = Some(id);
                     self.seats[idx].lobby_key = key;
+                    self.seats[idx].size = None;
                     return Ok(LobbyStart::Ready);
                 }
                 self.stop_lobby_id(&name, &id, &old_key);
@@ -1609,6 +1666,7 @@ impl Daemon {
         }
         self.seats[idx].lobby_id = Some(id);
         self.seats[idx].lobby_key = key;
+        self.seats[idx].size = Some((sc.width, sc.height, sc.refresh));
         Ok(LobbyStart::Ready)
     }
 
@@ -1897,11 +1955,10 @@ impl Daemon {
         let Ok(lobbies) = self.wolf.lobbies() else {
             return;
         };
-        let running: HashSet<String> = self
-            .wolf
-            .running_sessions()
-            .unwrap_or_default()
-            .into_iter()
+        let sessions = self.wolf.sessions().unwrap_or_default();
+        let running: HashSet<String> = sessions
+            .iter()
+            .filter_map(|s| s["client_id"].as_str().map(str::to_string))
             .collect();
         // Ett skrivbord som bara finns i Moonlight startas inte om av sig själv: användaren har
         // loggat ut (eller det kraschade), och klienten är tillbaka på inloggningen.
@@ -1960,10 +2017,20 @@ impl Daemon {
                 continue;
             };
             let local = self.seats[i].session.lock().unwrap().clone();
-            self.seats[i].moonlight = lobby["connected_sessions"]
+            let remote: Vec<&str> = lobby["connected_sessions"]
                 .as_array()
-                .map(|a| a.iter().filter(|s| s.as_str() != local.as_deref()).count())
-                .unwrap_or(0);
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s.as_str())
+                .filter(|s| Some(*s) != local.as_deref())
+                .collect();
+            self.seats[i].moonlight = remote.len();
+            // Den som anslöt sist bestämmer.
+            let last = remote
+                .iter()
+                .rev()
+                .find_map(|id| sessions.iter().find(|s| s["client_id"] == **id));
+            self.fit_to_client(i, last);
 
             // Lokal visning
             if !self.seats[i].local_on || self.seats[i].output.is_none() {

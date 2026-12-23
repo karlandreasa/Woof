@@ -11,6 +11,10 @@
 # - vrr-bildyta.patch och vrr-wolf.patch: variabel uppdateringsfrekvens. Ett skrivbord som skapas
 #   med "variable_refresh_rate" får en ny bild när något har ritats, i stället för i fast takt.
 #   Egen funktion, finns inte uppströms.
+# - storlek-wolf.patch och storlek-bildyta.patch: API-anropet lobbies/resize, som ändrar upplösning och
+#   Hz på ett skrivbord som körs. Bildytan talar om den nya storleken för skrivbordet; förut fick det
+#   "välj själv" och låg kvar i den gamla. Bildpunkterna är alltid kvadratiska (1/1): annars kunde en
+#   omförhandling ge 1/2147483647, som den lokala visningen inte klarar.
 # - frankoppling.patch (Wolf): en klient som kopplar från inne i ett skrivbord skadar annars Wolf.
 # - platsklient.patch (Wolf): API-anropet clients/add, så att en ny plats kan läggas till utan att
 #   Wolf startas om och alla skrivbord avslutas.
@@ -40,8 +44,8 @@ RUN git clone https://github.com/games-on-whales/gst-wayland-display /src \
 
 # Ett eget steg: Wolf nedan byggs inte om när bara de här patcharna ändras (gränssnittet är detsamma).
 FROM bygg AS bildyta
-COPY wolf/bildminne.patch wolf/vrr-bildyta.patch /tmp/
-RUN cd /src && git apply /tmp/bildminne.patch /tmp/vrr-bildyta.patch \
+COPY wolf/bildminne.patch wolf/vrr-bildyta.patch wolf/storlek-bildyta.patch /tmp/
+RUN cd /src && git apply /tmp/bildminne.patch /tmp/vrr-bildyta.patch /tmp/storlek-bildyta.patch \
     && cargo build --release --locked --workspace --features cuda \
     && strip target/release/libgstwaylanddisplaysrc.so
 
@@ -69,8 +73,8 @@ RUN cmake -B/bygge -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_STANDARD=20 -DC
 # Först utan patchar: ett eget lager, så att en ändrad patch bara bygger om det som ändrats.
 RUN ninja -C /bygge ${JOBS:+-j${JOBS}} wolf
 # frankoppling: en klient som kopplar från inne i ett skrivbord skadade Wolf (punkt 26 i arbetsloggen).
-COPY wolf/frankoppling.patch wolf/vrr-wolf.patch wolf/platsklient.patch /tmp/
-RUN git apply /tmp/frankoppling.patch /tmp/vrr-wolf.patch /tmp/platsklient.patch \
+COPY wolf/frankoppling.patch wolf/vrr-wolf.patch wolf/platsklient.patch wolf/storlek-wolf.patch /tmp/
+RUN git apply /tmp/frankoppling.patch /tmp/vrr-wolf.patch /tmp/platsklient.patch /tmp/storlek-wolf.patch \
     && ninja -C /bygge ${JOBS:+-j${JOBS}} wolf
 
 # Samma källkod som i GSTREAMER_IMAGE.

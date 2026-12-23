@@ -114,6 +114,12 @@ def handle(c):
             code, resp = 500, {"success": False, "error": "Invalid PIN or lobby"}
         else:
             lb["conn"].append(j["moonlight_session_id"])
+    elif path == "/api/v1/lobbies/resize":
+        lb = LOBBIES.get(j["lobby_id"])
+        if GAMMAL or lb is None or lb["pin"] != j.get("pin"):
+            code, resp = 500, {"success": False, "error": "Invalid PIN or lobby"}
+        else:
+            log("RESIZE", lb["name"], f'{j["width"]}x{j["height"]}@{j["refresh_rate"]}')
     elif path == "/api/v1/lobbies/leave":
         lb = LOBBIES.get(j["lobby_id"])
         if lb and j["moonlight_session_id"] in lb["conn"]:

@@ -161,8 +161,12 @@ post /api/clients '[{"id":"777","name":"TV","user":"plats3"}]'
 sleep 10
 check "automatisk inloggning öppnar användarens skrivbord" '[[ "$(seat_field plats3 moonlight)" == 1 ]]'
 check "inloggningsappen väntar vid automatisk inloggning" '[[ "$(login_ask 777 "{\"op\":\"users\"}")" == *"Loggar in plats3"* ]]'
+check "utan skärm får skrivbordet klientens storlek, före anslutningen" '[[ "$(grep -aE "^RESIZE|lobbies/join.*\"777\"" "$MOCK_LOG" | tail -2 | head -1)" == "RESIZE Woof: plats3 1600x900@60" ]]'
 post /api/seat/kick '{"name":"plats3"}'
 post /api/clients '[]'
+sleep 6
+check "storleken behålls när klienten går" '[[ "$(grep -a ^RESIZE "$MOCK_LOG" | tail -1)" == "RESIZE Woof: plats3 1600x900@60" ]]'
+check "en plats med skärm ändras inte" '! grep -aq "RESIZE Woof: plats2 1600" "$MOCK_LOG"'
 check "platsens hemmapp är densamma som förut" 'grep -aq "lobbies/create.*woof-plats3\"" "$MOCK_LOG"'
 check "samma användare på två platser nekas" 'curl -s -u "$AUTH" -X POST -d "[{\"name\":\"a\",\"user\":\"plats1\"},{\"name\":\"b\",\"user\":\"plats1\"}]" "http://127.0.0.1:$PORT/api/seats" | grep -q "två platser"'
 check "plats utan användare nekas" 'curl -s -u "$AUTH" -X POST -d "[{\"name\":\"a\",\"user\":\"okand\"}]" "http://127.0.0.1:$PORT/api/seats" | grep -q "välj en användare"'
@@ -198,6 +202,28 @@ check "koppla från Moonlight" 'grep -aq "sessions/stop.*\"999\"" "$MOCK_LOG"'
 post /api/seat/local '{"name":"plats2","on":true}'
 sleep 3
 check "plats2 lokal på igen" '[[ "$(seat_field plats2 local_on)" == True ]]'
+
+echo "== Moonlight ändrar upplösningen"
+resize_mode() { post /api/seats "$(state | python3 -c "import json,sys; s=[x['config'] for x in json.load(sys.stdin)['seats']]; [x.update(moonlight_resize=sys.argv[2]) for x in s if x['name']==sys.argv[1]]; print(json.dumps(s))" "$1" "$2")"; }
+sizes() { grep -a "^RESIZE Woof: $1 " "$MOCK_LOG" | sed 's/.* //' | xargs; }
+creates="$(grep -ac LOBBY-CREATE "$MOCK_LOG")"
+curl -s --unix-socket "$T/wolf.sock" http://localhost/mock/moonlight >/dev/null
+ml_seat="$(lobbies | python3 -c "import json,sys; print(json.load(sys.stdin)['lobbies'][0]['name'].removeprefix('Woof: '))")"
+own="$(state | python3 -c "import json,sys; m=[s['mode'] for s in json.load(sys.stdin)['seats'] if s['config']['name']==sys.argv[1]][0]; print(f\"{m['width']}x{m['height']}@{m['refresh']}\")" "$ml_seat")"
+sleep 6
+check "platsen har skärm och behåller sin storlek" '[[ -n "$own" && "$(sizes "$ml_seat")" != *1600x900* ]]'
+resize_mode "$ml_seat" always
+sleep 7
+check "alltid: skrivbordet får klientens storlek" '[[ "$(sizes "$ml_seat")" == *"1600x900@60" ]]'
+post /api/seat/kick "{\"name\":\"$ml_seat\"}"
+sleep 7
+check "skärmens storlek kommer tillbaka när klienten går" '[[ "$(sizes "$ml_seat")" == *"1600x900@60 $own" ]]'
+check "valet startar inte om skrivbordet" '[[ "$(grep -ac LOBBY-CREATE "$MOCK_LOG")" == "$creates" ]]'
+resize_mode plats3 never
+sleep 7
+check "aldrig: platsens egen storlek gäller" '[[ "$(sizes plats3)" == "1600x900@60 "* ]]'
+resize_mode plats3 no_screen; resize_mode "$ml_seat" no_screen
+sleep 2
 
 echo "== Ny plats medan Wolf kör"
 seats_json() { state | python3 -c "import json,sys; print(json.dumps([s['config'] for s in json.load(sys.stdin)['seats']] + json.loads(sys.argv[1])))" "$1"; }

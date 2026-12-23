@@ -142,6 +142,24 @@ impl WolfClient {
         Ok(())
     }
 
+    /// Ändrar storlek på ett skrivbord som körs. Egen ändring i woof-wolf (`storlek-wolf.patch`);
+    /// andra Wolf svarar med fel.
+    pub fn resize_lobby(
+        &self,
+        lobby: &str,
+        mode: (u32, u32, u32),
+        pin: Option<&[i16]>,
+    ) -> Result<()> {
+        let mut body = json!({
+            "lobby_id": lobby, "width": mode.0, "height": mode.1, "refresh_rate": mode.2,
+        });
+        if let Some(pin) = pin {
+            body["pin"] = json!(pin);
+        }
+        self.post("/api/v1/lobbies/resize", &body)?;
+        Ok(())
+    }
+
     // --- Klienter ------------------------------------------------------------
 
     /// Lägger till platsens fasta klient medan Wolf kör. Egen ändring i woof-wolf
@@ -265,14 +283,6 @@ impl WolfClient {
             .as_array()
             .cloned()
             .unwrap_or_default())
-    }
-
-    pub fn running_sessions(&self) -> Result<Vec<String>> {
-        Ok(self
-            .sessions()?
-            .iter()
-            .filter_map(|s| s["client_id"].as_str().map(str::to_string))
-            .collect())
     }
 }
 

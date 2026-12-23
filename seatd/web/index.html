@@ -242,7 +242,8 @@ function modeSelects(s, i) {
   const missing = screen ? ' (skärmen saknar läget)' : '';
   const text = r => r.replace('x', ' × ');
   return `<select data-i="${i}" data-k="res">${opt('', `Automatiskt (${auto.width} × ${auto.height})`, !cur)}${cur && !res.includes(cur) ? opt(cur, text(cur) + missing, true) : ''}${res.map(r => opt(r, text(r), r === cur)).join('')}</select>
-    <select data-i="${i}" data-k="refresh">${opt(0, `Automatiskt (${effMode({ ...s, refresh: 0 }).refresh} Hz)`, !s.refresh)}${s.refresh && !hz.includes(s.refresh) ? opt(s.refresh, `${s.refresh} Hz${missing}`, true) : ''}${hz.map(h => opt(h, `${h} Hz`, h === s.refresh)).join('')}</select>`;
+    <select data-i="${i}" data-k="refresh">${opt(0, `Automatiskt (${effMode({ ...s, refresh: 0 }).refresh} Hz)`, !s.refresh)}${s.refresh && !hz.includes(s.refresh) ? opt(s.refresh, `${s.refresh} Hz${missing}`, true) : ''}${hz.map(h => opt(h, `${h} Hz`, h === s.refresh)).join('')}</select>
+    <select data-i="${i}" data-k="moonlight_resize" title="Låt Moonlight ändra upplösningen: skrivbordet får klientens storlek så länge den är ansluten. Utan skärm = bara när platsens skärm inte är ansluten.">${[['no_screen', 'utan skärm'], ['always', 'alltid'], ['never', 'aldrig']].map(([v, t]) => opt(v, `Moonlight ändrar: ${t}`, v === (s.moonlight_resize || 'no_screen'))).join('')}</select>`;
 }
 // Platser vars skrivbord startas om eller stängs om utkastet sparas.
 function seatsToRestart() {

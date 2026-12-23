@@ -1,0 +1,81 @@
+diff --git a/wayland-display-core/src/comp/mod.rs b/wayland-display-core/src/comp/mod.rs
+index aa9628a..b3200fe 100644
+--- a/wayland-display-core/src/comp/mod.rs
++++ b/wayland-display-core/src/comp/mod.rs
+@@ -647,9 +647,15 @@ pub(crate) fn apply_video_info(
+             .unwrap_or(new_size),
+         );
+ 
+-        let new_size = max_size
+-            .intersection(Rectangle::from_size(new_size))
+-            .map(|rect| rect.size);
++        // Zero means "no limit", as in the initial configure. An empty size would tell the client to
++        // pick one itself, and desktops then keep the size they had.
++        let new_size = if max_size.size.w == 0 && max_size.size.h == 0 {
++            Some(new_size)
++        } else {
++            max_size
++                .intersection(Rectangle::from_size(new_size))
++                .map(|rect| rect.size)
++        };
+         toplevel.with_pending_state(|state| {
+             state.size = new_size;
+             state.states.set(XdgState::Fullscreen);
+diff --git a/wayland-display-core/src/tests/client.rs b/wayland-display-core/src/tests/client.rs
+index 6a57cf7..efe36d7 100644
+--- a/wayland-display-core/src/tests/client.rs
++++ b/wayland-display-core/src/tests/client.rs
+@@ -244,6 +244,11 @@ impl WaylandClient {
+     }
+ 
+     /// Number of toplevel `configure` events received on the first window.
++    pub fn last_configured_size(&self) -> Option<(i32, i32)> {
++        let window = self.state.windows.first()?;
++        window.configures_received.last().map(|(_, c)| c.size)
++    }
++
+     pub fn configure_count(&self) -> usize {
+         self.state
+             .windows
+diff --git a/wayland-display-core/src/tests/test_resolution.rs b/wayland-display-core/src/tests/test_resolution.rs
+index c336298..ba881fc 100644
+--- a/wayland-display-core/src/tests/test_resolution.rs
++++ b/wayland-display-core/src/tests/test_resolution.rs
+@@ -10,16 +10,8 @@
+ //! and failing here localises a regression to the compositor rather than to the
+ //! wolf <-> gst-wayland-display glue.
+ //!
+-//! Note on `wl_output.Mode` assertions vs `xdg_toplevel.Configure` size
+-//! assertions: the compositor intersects each toplevel's declared `max_size`
+-//! with the new output rect before calling `send_configure`. A client that has
+-//! not explicitly set a `max_size` leaves it at the xdg-shell default `(0, 0)`
+-//! (meaning "no limit"), which `Rectangle::from_size` treats as an empty rect,
+-//! so the intersection is empty and the configure goes out with `size = None`
+-//! (wire-encoded as `width=0, height=0`, xdg-shell's "client picks" value).
+-//! These tests therefore assert on `wl_output.mode` dimensions and on the fact
+-//! that a fresh configure was broadcast -- not on the configure's width/height,
+-//! which is intentionally unconstrained for Wolf's client model.
++//! A client that has not set a `max_size` leaves it at the xdg-shell default `(0, 0)`, which means
++//! "no limit": it is told the size of the new output, just like in the initial configure.
+ 
+ use crate::comp::apply_video_info;
+ use crate::tests::fixture::Fixture;
+@@ -135,6 +127,18 @@ fn repeated_video_info_propagates_each_change_to_client() {
+     }
+ }
+ 
++#[test]
++fn window_without_max_size_is_told_the_new_size() {
++    // An empty size means "pick one yourself", and a desktop (Xwayland, KWin) then keeps its old one.
++    let mut f = Fixture::new();
++    f.create_window(320, 240);
++
++    for &(w, h) in &[(1920, 1080), (1280, 720)] {
++        apply(&mut f, w, h, 60);
++        assert_eq!(f.client.last_configured_size(), Some((w as i32, h as i32)));
++    }
++}
++
+ #[test]
+ fn framerate_only_change_updates_mode_refresh() {
+     // Same dimensions, different fps: mode.refresh must move; width/height stay.

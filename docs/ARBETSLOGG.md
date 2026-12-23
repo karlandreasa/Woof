@@ -423,6 +423,11 @@ Woofs egna mottagare göms i listan, annars kan en plats spela till sig själv.
     halvsekunden, efter den 0 fel på 16 nya sessioner och 160 snabba byten.
     Första försöket (släng bilder med fel storlek) gav frusen bild och togs bort.
 
+29. **Platsens skärm visas fel när den inte är inkopplad** (hittat 2026-12-23, inte rättat): i
+    webbgränssnittet står det *Första lediga* i stället för den valda skärmen. Inställningen i filen är
+    oförändrad och sparas rätt så länge man inte rör rutan. Ljud och mikrofon visar redan "(finns inte
+    just nu)"; samma sak behövs för skärmen.
+
 ### Steg 2: VRR (Wolfs bildyta, patch i `woof-wolf`)
 Viktigast av Andreas önskemål och billigast att bygga: bildytan patchas på samma sätt som
 CUDA-rättningen, utan att hela Wolf byggs om. Kan provas direkt på VM:en (RTX 3060, 120 Hz-skärm).
@@ -488,11 +493,22 @@ här eftersom båda ändringarna påverkar när skrivbord startas om. 23 sist oc
    **Provat på VM:en:** en tredje plats lades till medan två skrivbord kördes. Skrivbordet startade på
    ungefär 2 s och gick att strömma; Wolf och de andra skrivborden kördes vidare i samma containrar, även
    när platsen togs bort. Provat med simulerad klient och utan skärm på den nya platsen.
-9. **Moonlight-upplösning:** Wolf ändrar inte storlek på en lobby som körs. **Vald lösning:**
-   ändra storlek medan skrivbordet körs, via ett nytt API-anrop i vår Wolf-avbildning
-   (`woof-wolf`; gst-wayland-display klarar redan storleksbyte). Val **per plats**, "Låt
-   Moonlight ändra upplösningen": *Bara när ingen skärm är ansluten* (standard) / *Alltid* /
-   *Aldrig*.
+9. **Moonlight-upplösning: klart 2026-12-23.** Ett skrivbord som körs byter upplösning och Hz utan att
+   startas om, till det klienten begär. Val per plats i webbgränssnittet, `moonlight_resize` i
+   `seats.toml`: *utan skärm* (bara när ingen skärm är ansluten, standard) /
+   *alltid* / *aldrig*. Är flera klienter
+   anslutna bestämmer den som kom sist. När klienten går får skärmen tillbaka sin storlek; finns ingen
+   skärm ligger storleken kvar till nästa klient. Skrivbord utan plats följer alltid klienten.
+   Ansluter klienten via inloggningen ändras storleken före anslutningen, annars inom 5 s.
+   - *Wolf* (`storlek-wolf.patch`): `POST /api/v1/lobbies/resize`.
+   - *Bildytan* (`storlek-bildyta.patch`): skrivbordet får veta den nya storleken. Förut fick det "välj
+     själv" och låg kvar i den gamla. Har ett eget test.
+   - *Lokal visning:* visaren dog vid storleksbyte när en klient var ansluten, eftersom GStreamer då
+     valde bildpunktsförhållandet 1/2147483647. Wolf anger nu alltid 1/1.
+   - **Provat på VM:en** med simulerad klient: XFCE och KDE i sex storlekar (720p till 4K, 3440×1440 och
+     stående 1170×2532), 60 byten i rad utan minnesökning, VRR efter byte (47 bilder/s ger 47,0), och
+     lokal visning på en låtsasskärm i Sway med *alltid*.
+   - **Inte provat:** riktig Moonlight, riktig skärm, spel i helskärm under ett byte.
 8. Startas ett skrivbord om medan en Moonlight-klient är ansluten bryts klientens ström; den
    får ansluta igen. **Beslut (Andreas):** det är okej att ansluta igen, så länge man släpps in
    direkt och allt annat fungerar. Ingen automatisk återanslutning; kontrollera att en ny
@@ -556,6 +572,8 @@ inställningar; 6 behövs för att välja kort och varna. 16 visas där drivruti
     när routern inte svarar på DHCP; skärmsläckaren och spel som själva döljer pekaren.
 
 ### Väntar på skärm och ljud (Andreas, om några dagar)
+- Moonlight-klient med annan upplösning mot en plats med skärm, valet *alltid* (9): bilden på skärmen ska
+  skalas medan klienten är ansluten och sedan bli som förut.
 - Bild på skärmen och hörbart ljud via HDMI/DP efter omstart med 84d4f00.
 - Punkt 2: dra ur skärmen medan ljud spelas: tyst lokalt, inget ljud i någon AirPlay-högtalare,
   Moonlight-ljudet fortsätter. Kommer skärmen tillbaka ska ljudet göra det.
@@ -631,3 +649,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Användare i webbgränssnittet och inloggning i Moonlight (24, 25). Provat med simulerad klient på VM:en. |
 | 2026-12-23 | Wolfs grafikminne växte med en bildruta per anslutning (27): rättat i bildytan, 40 av 40 varv oförändrat minne. |
 | 2026-12-23 | VRR (22) kodat och mätt med simulerad klient, av från början; provas på skärm senare. Fel bildstorlek vid byte av bildkälla rättat (28). Ny plats utan omstart av Wolf (1). |
+| 2026-12-23 | Skrivbord som körs följer Moonlight-klientens upplösning (9), val per plats. Provat med simulerad klient och låtsasskärm. |

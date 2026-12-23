@@ -287,6 +287,9 @@ pub struct SeatConfig {
     /// Variabel uppdateringsfrekvens: bilden följer spelets takt, upp till `refresh`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vrr: bool,
+    /// Får en Moonlight-klient ändra skrivbordets upplösning till sin egen?
+    #[serde(default, skip_serializing_if = "MoonlightResize::is_default")]
+    pub moonlight_resize: MoonlightResize,
     /// Skrivbordet. Fylls i från användaren; i filen bara i äldre inställningar (`migrate`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
@@ -337,6 +340,22 @@ fn default_video_port() -> u16 {
 fn default_audio_port() -> u16 {
     48200
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoonlightResize {
+    /// Bara när platsens skärm inte är ansluten.
+    #[default]
+    NoScreen,
+    Always,
+    Never,
+}
+
+impl MoonlightResize {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 fn default_keyboard() -> String {
     "se".into()
 }
@@ -417,6 +436,7 @@ impl SeatConfig {
             height: 0,
             refresh: 0,
             vrr: false,
+            moonlight_resize: MoonlightResize::default(),
             app: None,
             audio_sink: String::new(),
             microphone: String::new(),
