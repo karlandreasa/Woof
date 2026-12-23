@@ -284,6 +284,9 @@ pub struct SeatConfig {
     /// Hz. 0 = automatiskt (skärmens högsta för upplösningen).
     #[serde(default = "default_refresh")]
     pub refresh: u32,
+    /// Variabel uppdateringsfrekvens: bilden följer spelets takt, upp till `refresh`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vrr: bool,
     /// Skrivbordet. Fylls i från användaren; i filen bara i äldre inställningar (`migrate`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
@@ -413,6 +416,7 @@ impl SeatConfig {
             width: 0,
             height: 0,
             refresh: 0,
+            vrr: false,
             app: None,
             audio_sink: String::new(),
             microphone: String::new(),

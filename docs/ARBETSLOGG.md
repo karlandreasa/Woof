@@ -214,7 +214,7 @@ Senast uppdaterad: 2026-12-23
     Software ser rätt ut. Själva Steam är inte installerat. **Kvar:** `/dev/fuse` saknas i
     skrivborden, så filväljaren i Flatpak-program når inte alla filer.
   - **Kvar:** `woof-steam` har samma Fedora-version av `bwrap`; Steam-spel är inte provade.
-    En ny plats startar om Wolf, och då stängs alla skrivbord. Platstabellen i
+    En ny plats startade om Wolf (rättat 2026-12-23). Platstabellen i
     webbgränssnittet är bredare än sin ruta.
   - **Skärmar in/ur:** woof-seatd märker det inom ca 10 s och startar, flyttar eller pausar den
     lokala visningen. Skrivbordet lever vidare i samma storlek. Provat med låtsasskärm i Sway,
@@ -414,6 +414,15 @@ Woofs egna mottagare göms i listan, annars kan en plats spela till sig själv.
     fyra omstarter av ett skrivbord likaså, öppna filer oförändrade, inga fel i Wolf.
     Bildrutan läcker även i senaste gst-wayland-display och Smithay; inte rapporterat dit.
 
+28. **Fel bildstorlek vid byte av bildkälla** (hittat och **rättat 2026-12-23**, fel även utan VRR,
+    `apps/wolf/interpipe-storlek.patch`). Gick en klient in i ett skrivbord med annan upplösning som
+    ingen annan tittade på (ingen skärm ansluten) fick den veta den nya storleken först efter upp till
+    någon sekund. Till dess var bilden felbeskuren. Vid utloggning kunde strömmen brytas, ungefär en gång
+    av hundra. Felet ligger i gst-interpipe, som väntade på en omförhandling i stället för att säga till direkt.
+    **Provat** med en tillfällig räknare i Wolf: före rättningen nästan varje bild fel under den första
+    halvsekunden, efter den 0 fel på 16 nya sessioner och 160 snabba byten.
+    Första försöket (släng bilder med fel storlek) gav frusen bild och togs bort.
+
 ### Steg 2: VRR (Wolfs bildyta, patch i `woof-wolf`)
 Viktigast av Andreas önskemål och billigast att bygga: bildytan patchas på samma sätt som
 CUDA-rättningen, utan att hela Wolf byggs om. Kan provas direkt på VM:en (RTX 3060, 120 Hz-skärm).
@@ -442,16 +451,43 @@ CUDA-rättningen, utan att hela Wolf byggs om. Kan provas direkt på VM:en (RTX 
       fps under skärmens maxtakt) och via Moonlight på PC med V-Sync/frame pacing av.
     - Kräver skärm med FreeSync/G-Sync Compatible. Andreas skärm: 3440×1440, 120 Hz (DP-3).
 
+**Kodat och mätt 2026-12-23 (22), inte provat på skärm.**
+- **Bildytan** (`apps/wolf/vrr-bildyta.patch`): egenskapen `variable-refresh-rate`. En begärd bild hålls
+  tills ett fönster har ritat något nytt, tidigast en bildtid vid maxtakten och senast efter 1/30 s
+  (då upprepas bilden). Rörelser med dold eller låst muspekare räknas inte, annars skulle musen
+  styra takten i spel. Med synlig pekare ger musrörelser nya bilder, som på en vanlig dator.
+  Har ett eget test bland bildytans tester.
+- **Wolf** (`apps/wolf/vrr-wolf.patch`): valfritt fält `video_settings.variable_refresh_rate` när ett skrivbord
+  skapas.
+- **woof-seatd:** kryssrutan *VRR* per plats (`vrr` i `seats.toml`, av från början). Skickar fältet till
+  Wolf och slår på `adaptive_sync` för skärmen i Sway. Ändras valet startas skrivbordet om.
+- Mätt på VM:en, tak 120 Hz, program som ritar i fast takt, genom hela kedjan till HEVC-ström:
+
+  | Program | XFCE utan VRR | XFCE med VRR | KDE med VRR |
+  |---|---|---|---|
+  | 47 bilder/s | 120,0 | 47,3 | 47,0 |
+  | 90 bilder/s | 120,0 | 90,0 | 89,0 |
+  | `glxgears` utan tak | – | 119,6 | – |
+  | inget som rör sig | 120,0 | 30,0 | 30,0 |
+
+- **Inte provat:** VRR på en riktig skärm (`adaptive_sync`), riktiga spel, riktig Moonlight.
+- Skrivbord som bara finns i Moonlight (användare utan plats) har inget eget val ännu, VRR är av där.
+- Kodaren delar troligen upp bithastigheten efter full takt, så 60 bilder/s med taket 120 kan ge ungefär
+  halva den valda bithastigheten. Inte mätt med krävande bild; kontrollera med ett spel.
+- Fallgrop vid prov: XFCE släcker bilden efter fem minuter utan inmatning, och då syns inget program.
+
 ### Steg 3: Wolf byggd från källkod (`woof-wolf`)
 Punkt 9 kräver ett nytt API-anrop i Wolf (C++), och troligen även 1. Då byggs hela Wolf från
 källkod i `apps/wolf` (låst till samma version som idag) – en ombyggnad och provomgång. 9 rör
 samma del av bildytan som VRR (läge och takt), så kontrollera att VRR fungerar efter 9. 8 provas
 här eftersom båda ändringarna påverkar när skrivbord startas om. 23 sist och bara om tid finns.
-1. **Ny plats utan att starta om Wolf.** Idag startas Wolf om när en plats läggs till (för att
-   platsens fasta klient i `config.toml` ska läsas in), och då stängs alla skrivbord. Ska
-   fungera utan att andra platser påverkas.
-   **Undersök först** om det går utan ändring i Wolf (t.ex. via Wolfs parnings-API, som lägger
-   till en klient medan Wolf kör); i så fall görs punkten i woof-seatd och flyttas till steg 1.
+1. **Ny plats utan att starta om Wolf: klart 2026-12-23.** Wolf kunde redan lägga till en klient
+   medan den kör, men bara efter parning med PIN. Vår Wolf har nu anropet `POST /api/v1/clients/add`
+   (`apps/wolf/platsklient.patch`), och woof-seatd använder det för platsens fasta klient. Saknar Wolf
+   anropet skrivs klienten i `config.toml` och Wolf startas om, som förut.
+   **Provat på VM:en:** en tredje plats lades till medan två skrivbord kördes. Skrivbordet startade på
+   ungefär 2 s och gick att strömma; Wolf och de andra skrivborden kördes vidare i samma containrar, även
+   när platsen togs bort. Provat med simulerad klient och utan skärm på den nya platsen.
 9. **Moonlight-upplösning:** Wolf ändrar inte storlek på en lobby som körs. **Vald lösning:**
    ändra storlek medan skrivbordet körs, via ett nytt API-anrop i vår Wolf-avbildning
    (`woof-wolf`; gst-wayland-display klarar redan storleksbyte). Val **per plats**, "Låt
@@ -524,6 +560,9 @@ inställningar; 6 behövs för att välja kort och varna. 16 visas där drivruti
 - Punkt 2: dra ur skärmen medan ljud spelas: tyst lokalt, inget ljud i någon AirPlay-högtalare,
   Moonlight-ljudet fortsätter. Kommer skärmen tillbaka ska ljudet göra det.
 - Punkt 13 på en dator med riktigt wifi.
+- VRR (22): slå på *VRR* för platsen, spela något som ligger under 120 bilder/s och se på skärmens egen
+  Hz-visning att takten följer med. Sedan samma sak i Moonlight med V-Sync och frame pacing av.
+- Inloggningen (24): riktig Moonlight, handkontroll, pekskärm och mus på knapparna.
 
 ### Idéer (inte beställda)
 17. Grafikläge för MUX (envycontrol/supergfxctl), "gäller efter omstart". **Pausad** (Andreas
@@ -591,3 +630,4 @@ Se README → "Kända begränsningar".
 | 2026-12-22 | Wolf byggs från källkod; felet vid frånkoppling rättat (26), 48 av 48 varv utan fel. |
 | 2026-12-22 | Användare i webbgränssnittet och inloggning i Moonlight (24, 25). Provat med simulerad klient på VM:en. |
 | 2026-12-23 | Wolfs grafikminne växte med en bildruta per anslutning (27): rättat i bildytan, 40 av 40 varv oförändrat minne. |
+| 2026-12-23 | VRR (22) kodat och mätt med simulerad klient, av från början; provas på skärm senare. Fel bildstorlek vid byte av bildkälla rättat (28). Ny plats utan omstart av Wolf (1). |

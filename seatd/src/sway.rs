@@ -195,6 +195,15 @@ impl Sway {
         ))
     }
 
+    /// Låter skärmen följa bildernas takt (FreeSync/G-Sync Compatible). Skärmar som saknar
+    /// stöd ignorerar det.
+    pub fn set_adaptive_sync(&self, output: &str, on: bool) -> Result<()> {
+        self.command(&format!(
+            "output {output} adaptive_sync {}",
+            if on { "on" } else { "off" }
+        ))
+    }
+
     /// Tänder eller släcker en skärm (DPMS).
     pub fn set_output_power(&self, output: &str, on: bool) -> Result<()> {
         self.command(&format!(

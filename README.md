@@ -25,6 +25,8 @@ USB-SSD och startar på vilken dator som helst, eller i en Proxmox-VM med eget g
 - **Enheter kopplas i webbgränssnittet** utan omstart, per enhet (följer med mellan datorer)
   eller per USB-port. Rör musen eller tryck på en tangent så lyser enheten.
 - **Ljud** till skärmens HDMI/DP-ljud (eller valfri utgång) per plats.
+- **VRR** (variabel uppdateringsfrekvens) per plats: bilden följer spelets takt, både på en
+  FreeSync/G-Sync Compatible-skärm och i Moonlight. Av från början.
 - **Handkontroller** per plats (emuleras som Xbox-kontroller).
 - **Användare** med egna filer, eget Steam och eget skrivbord. Logga in som vem som helst från en
   Moonlight-klient, med sifferkod, lösenord eller ingetdera. Samma användare på en plats och i
@@ -153,7 +155,6 @@ Förutsätter att PCI-genomkoppling (IOMMU) redan fungerar på Proxmox-värden.
 1. Skärmen är svart en stund medan Woof gör i ordning:
    - På Nvidia byggs Wolfs drivrutinsvolym (laddar ner Nvidias drivrutin, några minuter).
    - Wolf och skrivbordsavbildningarna hämtas.
-   - Wolf startas om en gång för att lägga upp platsernas fasta klienter.
 2. Skrivbordet dyker upp på första skärmen med alla tangentbord och möss.
 3. Öppna webbgränssnittet från en annan dator: **`http://<datorns-ip>:8090/`**
    (t.ex. via Tailscale). Inloggning: **`admin`** / **`JesusRules!`**. Byt under *Inloggning*.
@@ -166,6 +167,9 @@ Följ förloppet: `journalctl -fu woof-prepare -u woof-network -u wolf -u woof-s
 *Platser* → *+ Ny plats*: användare, skärm, upplösning, ljud och om den ska visas lokalt vid
 start → *Spara*. Koppla tangentbord och mus under *Enheter*. Under *Just nu* slår du av och
 på den lokala visningen, ser hur många Moonlight-klienter som är anslutna och kan koppla från dem.
+
+*VRR* låter bilden följa spelets takt, upp till platsens Hz. Skrivbordet startas om när du ändrar
+valet. I Moonlight behöver klientens skärm VRR; stäng av V-Sync och bildjämning (frame pacing) där.
 
 ### Användare
 *Användare* → *+ Ny användare*: namn, skrivbord och inloggning (*Sifferkod*, *Lösenord* eller

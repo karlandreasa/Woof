@@ -1,0 +1,22 @@
+diff --git a/gst/interpipe/gstinterpipesink.c b/gst/interpipe/gstinterpipesink.c
+index 4e0acfc..0973f65 100644
+--- a/gst/interpipe/gstinterpipesink.c
++++ b/gst/interpipe/gstinterpipesink.c
+@@ -987,6 +987,17 @@ gst_inter_pipe_sink_add_listener (GstInterPipeINode * iface,
+ 
+     if (!sink->caps_negotiated && !has_listeners
+         && !gst_caps_is_equal (srccaps, sinkcaps)) {
++      GstCaps *common = gst_caps_intersect (srccaps, sinkcaps);
++      gboolean accepted = !gst_caps_is_empty (common);
++
++      gst_caps_unref (common);
++
++      /* The listener accepts what this node already produces: tell it now. The
++       * renegotiation below may finish long after the first buffers, or never when it
++       * ends in the same caps, and until then the listener would treat them as buffers
++       * from the node it left. */
++      if (accepted && !gst_inter_pipe_ilistener_set_caps (listener, sinkcaps))
++        goto set_caps_failed;
+ 
+       if (!gst_pad_push_event (GST_INTER_PIPE_SINK_PAD (sink),
+               gst_event_new_reconfigure ()))

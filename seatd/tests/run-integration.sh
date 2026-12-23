@@ -198,6 +198,24 @@ check "koppla från Moonlight" 'grep -aq "sessions/stop.*\"999\"" "$MOCK_LOG"'
 post /api/seat/local '{"name":"plats2","on":true}'
 sleep 3
 check "plats2 lokal på igen" '[[ "$(seat_field plats2 local_on)" == True ]]'
+
+echo "== Ny plats medan Wolf kör"
+seats_json() { state | python3 -c "import json,sys; print(json.dumps([s['config'] for s in json.load(sys.stdin)['seats']] + json.loads(sys.argv[1])))" "$1"; }
+three="$(seats_json '[]')"
+post /api/user/save '{"id":"","name":"Fyran","app":"Skrivbord","login":"none"}'
+lobbies_before="$(grep -ac LOBBY-CREATE "$MOCK_LOG")"
+post /api/seats "$(seats_json '[{"name":"plats4","user":"fyran","output":"HDMI-A-9","local":false}]')"
+sleep 5
+check "den nya platsen startar" '[[ "$(seat_field plats4 running)" == True ]]'
+check "bara ett nytt skrivbord, de andra rörs inte" '[[ "$(grep -ac LOBBY-CREATE "$MOCK_LOG")" == $((lobbies_before + 1)) ]]'
+check "Wolf startas inte om" '! state | grep -q "startar om Wolf" && grep -aq "clients/add.*woof-seat-plats4" "$MOCK_LOG"'
+curl -s --unix-socket "$T/wolf.sock" http://localhost/mock/gammal >/dev/null
+post /api/seats "$(printf '%s' "$three" | sed 's/^\[/[{"name":"plats5","user":"fyran","output":"HDMI-A-9","local":false}, /')"
+sleep 9
+check "en Wolf utan anropet startas om i stället" 'state | grep -q "startar om Wolf" && grep -q woof-seat-plats5 "$T/wolf/cfg/config.toml"'
+post /api/seats "$three"
+sleep 3
+post /api/user/delete '{"id":"fyran","name":"Fyran"}'
 post /api/pair '{"secret":"abc","pin":"1234"}'
 sleep 1
 check "parning skickas till Wolf" 'grep -aq "PAIRED.*1234" "$MOCK_LOG"'
@@ -251,6 +269,16 @@ sleep 6
 check "plats1 får skärmens egen upplösning och högsta Hz" 'grep -a "LOBBY-CREATE" "$MOCK_LOG" | tail -n1 | grep "\"width\": 3840" | grep "\"height\": 2160" | grep -q "\"refresh_rate\": 60"'
 check "skärmen ställs in på samma läge" 'grep -q "output HDMI-A-1 mode 3840x2160@59.997Hz" "$FAKE_SWAY_LOG"'
 check "skärmens lägen syns i gränssnittet" 'state | grep -q "\"hz\": *30"'
+check "VRR är av från början" '! grep -a "LOBBY-CREATE" "$MOCK_LOG" | grep -q variable_refresh_rate && ! grep -q "adaptive_sync on" "$FAKE_SWAY_LOG"'
+stop_seatd
+
+echo "== VRR"
+write_config 0 0 0
+sed -i 's/^refresh = 0$/refresh = 0\nvrr = true/' "$T/seats.toml"
+run_seatd
+sleep 6
+check "plats1 startas om med VRR" 'grep -a "LOBBY-CREATE" "$MOCK_LOG" | tail -n1 | grep -q "\"variable_refresh_rate\": true"'
+check "skärmen följer bildernas takt" 'grep -q "output HDMI-A-1 adaptive_sync on" "$FAKE_SWAY_LOG"'
 stop_seatd
 
 echo "== Skrivbord från en äldre version med PIN stängs med sin gamla kod"

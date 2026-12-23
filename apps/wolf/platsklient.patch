@@ -1,0 +1,84 @@
+diff --git a/src/moonlight-server/api/api.hpp b/src/moonlight-server/api/api.hpp
+index 903576e..740c37d 100644
+--- a/src/moonlight-server/api/api.hpp
++++ b/src/moonlight-server/api/api.hpp
+@@ -22,6 +22,17 @@ struct PairRequest {
+   rfl::Description<"The PIN created by the remote Moonlight client", std::string> pin;
+ };
+ 
++struct AddClientRequest {
++  rfl::Description<"Identifies the client, any unique text. Adding the same one again replaces it", std::string>
++      client_cert;
++  rfl::Description<"The folder for the client's app state", std::string> app_state_folder;
++};
++
++struct AddClientResponse {
++  bool success = true;
++  std::string client_id;
++};
++
+ struct UnpairClientRequest {
+   rfl::Description<"The client ID to unpair", std::string> client_id;
+ };
+@@ -197,6 +208,7 @@ private:
+   void endpoint_Pair(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+   void endpoint_PairedClients(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+   void endpoint_UnpairClient(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
++  void endpoint_AddClient(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+ 
+   void endpoint_Apps(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+   void endpoint_AddApp(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+diff --git a/src/moonlight-server/api/endpoints.cpp b/src/moonlight-server/api/endpoints.cpp
+index e6750af..91ec6fd 100644
+--- a/src/moonlight-server/api/endpoints.cpp
++++ b/src/moonlight-server/api/endpoints.cpp
+@@ -84,6 +84,25 @@ void UnixSocketServer::endpoint_UnpairClient(const HTTPRequest &req, std::shared
+   }
+ }
+ 
++void UnixSocketServer::endpoint_AddClient(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
++  auto payload = rfl::json::read<AddClientRequest>(req.body);
++  if (!payload || payload.value().client_cert.get().empty() || payload.value().app_state_folder.get().empty()) {
++    auto res = GenericErrorResponse{.error = "Invalid request format"};
++    send_http(socket, 400, rfl::json::write(res));
++    return;
++  }
++  auto client = config::PairedClient{.client_cert = payload.value().client_cert.get(),
++                                     .app_state_folder = payload.value().app_state_folder.get()};
++  try {
++    state::pair(this->state_->app_state->config, client);
++    auto res = AddClientResponse{.client_id = std::to_string(state::get_client_id(client))};
++    send_http(socket, 200, rfl::json::write(res));
++  } catch (const std::exception &e) {
++    auto res = GenericErrorResponse{.error = e.what()};
++    send_http(socket, 500, rfl::json::write(res));
++  }
++}
++
+ void UnixSocketServer::endpoint_Apps(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
+   auto res = AppListResponse{.success = true};
+   auto moonlight_profile = state::get_moonlight_profile(state_->app_state->config);
+diff --git a/src/moonlight-server/api/unix_socket_server.cpp b/src/moonlight-server/api/unix_socket_server.cpp
+index d83e3a9..a8d1fe3 100644
+--- a/src/moonlight-server/api/unix_socket_server.cpp
++++ b/src/moonlight-server/api/unix_socket_server.cpp
+@@ -71,6 +71,19 @@ UnixSocketServer::UnixSocketServer(boost::asio::io_context &io_context,
+                        .handler = [this](auto req, auto socket) { endpoint_PairedClients(req, socket); },
+                    });
+ 
++  state_->http.add(
++      HTTPMethod::POST,
++      "/api/v1/clients/add",
++      {
++          .summary = "Add a client",
++          .description = "Add a client without pairing, for sessions that are started through this API",
++          .request_description = APIDescription{.json_schema = rfl::json::to_schema<AddClientRequest>()},
++          .response_description = {{200, {.json_schema = rfl::json::to_schema<AddClientResponse>()}},
++                                   {400, {.json_schema = rfl::json::to_schema<GenericErrorResponse>()}},
++                                   {500, {.json_schema = rfl::json::to_schema<GenericErrorResponse>()}}},
++          .handler = [this](auto req, auto socket) { endpoint_AddClient(req, socket); },
++      });
++
+   state_->http.add(
+       HTTPMethod::POST,
+       "/api/v1/clients/settings",

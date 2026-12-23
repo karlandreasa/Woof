@@ -1,0 +1,65 @@
+diff --git a/src/moonlight-server/events/events.hpp b/src/moonlight-server/events/events.hpp
+index 1ab1c2d..5fa264e 100644
+--- a/src/moonlight-server/events/events.hpp
++++ b/src/moonlight-server/events/events.hpp
+@@ -145,6 +145,11 @@ struct VideoSettings {
+   std::string wayland_render_node;
+   std::string runner_render_node;
+   std::string video_producer_buffer_caps;
++  /**
++   * Produce frames when the apps have drawn something new, at most refresh_rate per second,
++   * instead of at a fixed rate
++   */
++  std::optional<bool> variable_refresh_rate = std::nullopt;
+ };
+ 
+ struct AudioSettings {
+diff --git a/src/moonlight-server/sessions/lobbies.cpp b/src/moonlight-server/sessions/lobbies.cpp
+index fd03fb9..2c7e10f 100644
+--- a/src/moonlight-server/sessions/lobbies.cpp
++++ b/src/moonlight-server/sessions/lobbies.cpp
+@@ -115,7 +115,8 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
+                                              .refreshRate = lobby_settings->video_settings.refresh_rate},
+                                             gst_context,
+                                             on_ready,
+-                                            ev_bus);
++                                            ev_bus,
++                                            lobby_settings->video_settings.variable_refresh_rate.value_or(false));
+           }).detach();
+ 
+           auto w_display_ready = on_ready->get_future().then(
+diff --git a/src/moonlight-server/streaming/streaming.cpp b/src/moonlight-server/streaming/streaming.cpp
+index 903067e..5aa67c0 100644
+--- a/src/moonlight-server/streaming/streaming.cpp
++++ b/src/moonlight-server/streaming/streaming.cpp
+@@ -98,12 +98,14 @@ void start_video_producer(const std::string &session_id,
+                           const wolf::core::virtual_display::DisplayMode &display_mode,
+                           std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context,
+                           std::shared_ptr<boost::promise<WaylandDisplayReady>> on_ready,
+-                          std::shared_ptr<events::EventBusType> event_bus) {
+-  auto pipeline = fmt::format("waylanddisplaysrc name=wolf_wayland_source render_node={render_node} ! "
++                          std::shared_ptr<events::EventBusType> event_bus,
++                          bool variable_refresh_rate) {
++  auto pipeline = fmt::format("waylanddisplaysrc name=wolf_wayland_source render_node={render_node}{vrr} ! "
+                               "{buffer_format}, width={width}, height={height}, framerate={fps}/1 ! \n"    //
+                               "interpipesink sync=true async=false name={session_id}_video max-buffers=1", //
+                               fmt::arg("buffer_format", buffer_format),
+                               fmt::arg("render_node", render_node),
++                              fmt::arg("vrr", variable_refresh_rate ? " variable-refresh-rate=true" : ""),
+                               fmt::arg("session_id", session_id),
+                               fmt::arg("width", display_mode.width),
+                               fmt::arg("height", display_mode.height),
+diff --git a/src/moonlight-server/streaming/streaming.hpp b/src/moonlight-server/streaming/streaming.hpp
+index 7b053f8..f2d46f0 100644
+--- a/src/moonlight-server/streaming/streaming.hpp
++++ b/src/moonlight-server/streaming/streaming.hpp
+@@ -36,7 +36,8 @@ void start_video_producer(const std::string &session_id,
+                           const wolf::core::virtual_display::DisplayMode &display_mode,
+                           std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context,
+                           std::shared_ptr<boost::promise<WaylandDisplayReady>> on_ready,
+-                          std::shared_ptr<events::EventBusType> event_bus);
++                          std::shared_ptr<events::EventBusType> event_bus,
++                          bool variable_refresh_rate = false);
+ 
+ void start_audio_producer(const std::string &session_id,
+                           const std::shared_ptr<events::EventBusType> &event_bus,

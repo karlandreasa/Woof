@@ -41,7 +41,7 @@ steget rör efter varje steg (punkt 15) och bocka av i listan.
 | `Containerfile`, `build_files/build.sh` | Systemavbildningen (bootc, Fedora/uBlue + Nvidia). |
 | `system_files/` | Filer som kopieras till `/` i avbildningen (tjänster, Quadlet för Wolf, Sway, konfiguration). |
 | `seatd/` | `woof-seatd` i Rust: platser, enheter, ljud, ström, uppdateringar, dedup, webbgränssnitt (`seatd/web/index.html`). |
-| `apps/` | Avbildningarna `woof-xfce`, `woof-kde` (bygger på woof-xfce) och `woof-wolf` (Wolf med en rättning). |
+| `apps/` | Avbildningarna `woof-xfce`, `woof-kde` (bygger på woof-xfce) och `woof-wolf` (Wolf med egna patchar). |
 | `install-to-ssd.sh` | Installation till USB-SSD. |
 | `disk_config/` | qcow2- och ISO-bygge. |
 | `.github/workflows/` | Byggen: system, appar, snabbtest av seatd, diskavbildningar. |
@@ -69,6 +69,11 @@ utvecklingsmiljö utan grafikkort.
   ta 1 GB minne). För prov på maskinen räcker det att föra över `/wolf/wolf` och lägga det ovanpå
   avbildningen som finns där.
 - Versionerna hör ihop (Wolf, bildytan och GStreamer 1.26.7); byt dem samtidigt.
+- gst-interpipe (bytet av bildkälla) byggs också om, se `interpipe-storlek.patch`.
+- Bygg alltid med samma `JOBS`: ett ändrat värde bygger om hela Wolf (tio minuter i stället för en).
+  Kontrollera slutkoden och att ändringen finns i filen innan den provas på maskinen.
+- Bildytans egna tester: `cargo test --release` i `/src/wayland-display-core` i steget `bildyta`, med
+  `XDG_RUNTIME_DIR` satt till en egen mapp. Kräver inget grafikkort.
 - `woof-wolf` måste vara byggd och publik på ghcr.io innan en systemavbildning som pekar på en
   ny version publiceras.
 

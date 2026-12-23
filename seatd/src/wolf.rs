@@ -144,6 +144,16 @@ impl WolfClient {
 
     // --- Klienter ------------------------------------------------------------
 
+    /// Lägger till platsens fasta klient medan Wolf kör. Egen ändring i woof-wolf
+    /// (`platsklient.patch`); andra Wolf svarar med fel.
+    pub fn add_seat_client(&self, seat: &str) -> Result<()> {
+        self.post(
+            "/api/v1/clients/add",
+            &json!({ "client_cert": seat_cert(seat), "app_state_folder": seat_folder(seat) }),
+        )?;
+        Ok(())
+    }
+
     /// (client_id, app_state_folder) för alla parade klienter.
     pub fn clients(&self) -> Result<Vec<(String, String)>> {
         Ok(self.get("/api/v1/clients")?["clients"]
@@ -268,43 +278,15 @@ impl WolfClient {
 
 /// Wolf ger varje session samma id som klienten. För att flera lokala platser ska kunna
 /// köra samtidigt, och för att deras hemkataloger ska sparas, får varje plats en egen fast
-/// "klient" i Wolfs config.toml. Returnerar sant om filen ändrades (Wolf måste startas om).
+/// "klient" i Wolfs config.toml. Här: platserna som saknar en.
+pub fn seats_without_client(config_file: &Path, seats: &[String]) -> Result<Vec<String>> {
+    Ok(read_clients(config_file, seats)?.1)
+}
+
+/// Lägger till platsernas klienter direkt i filen, för en Wolf som saknar `add_seat_client`.
+/// Returnerar sant om filen ändrades (Wolf måste startas om).
 pub fn ensure_paired_clients(config_file: &Path, seats: &[String]) -> Result<bool> {
-    let text = std::fs::read_to_string(config_file).with_context(|| {
-        format!(
-            "kan inte läsa Wolfs konfiguration {}",
-            config_file.display()
-        )
-    })?;
-    let mut doc: toml_edit::DocumentMut = text
-        .parse()
-        .context("Wolfs config.toml går inte att tolka")?;
-
-    let mut existing: Vec<String> = Vec::new();
-    match doc.get("paired_clients") {
-        Some(toml_edit::Item::Value(toml_edit::Value::Array(a))) => {
-            for v in a.iter() {
-                if let Some(t) = v.as_inline_table() {
-                    if let Some(c) = t.get("client_cert").and_then(|c| c.as_str()) {
-                        existing.push(c.to_string());
-                    }
-                }
-            }
-        }
-        Some(toml_edit::Item::ArrayOfTables(aot)) => {
-            for t in aot.iter() {
-                if let Some(c) = t.get("client_cert").and_then(|c| c.as_str()) {
-                    existing.push(c.to_string());
-                }
-            }
-        }
-        _ => {}
-    }
-
-    let missing: Vec<&String> = seats
-        .iter()
-        .filter(|s| !existing.contains(&seat_cert(s)))
-        .collect();
+    let (mut doc, missing) = read_clients(config_file, seats)?;
     if missing.is_empty() {
         return Ok(false);
     }
@@ -330,14 +312,57 @@ pub fn ensure_paired_clients(config_file: &Path, seats: &[String]) -> Result<boo
         .expect("array of tables");
     for seat in missing {
         let mut t = toml_edit::Table::new();
-        t["client_cert"] = toml_edit::value(seat_cert(seat));
-        t["app_state_folder"] = toml_edit::value(seat_folder(seat));
+        t["client_cert"] = toml_edit::value(seat_cert(&seat));
+        t["app_state_folder"] = toml_edit::value(seat_folder(&seat));
         aot.push(t);
     }
     let tmp = config_file.with_extension("toml.woof-tmp");
     std::fs::write(&tmp, doc.to_string())?;
     std::fs::rename(&tmp, config_file)?;
     Ok(true)
+}
+
+fn read_clients(
+    config_file: &Path,
+    seats: &[String],
+) -> Result<(toml_edit::DocumentMut, Vec<String>)> {
+    let text = std::fs::read_to_string(config_file).with_context(|| {
+        format!(
+            "kan inte läsa Wolfs konfiguration {}",
+            config_file.display()
+        )
+    })?;
+    let doc: toml_edit::DocumentMut = text
+        .parse()
+        .context("Wolfs config.toml går inte att tolka")?;
+
+    let mut existing: Vec<String> = Vec::new();
+    match doc.get("paired_clients") {
+        Some(toml_edit::Item::Value(toml_edit::Value::Array(a))) => {
+            for v in a.iter() {
+                if let Some(t) = v.as_inline_table() {
+                    if let Some(c) = t.get("client_cert").and_then(|c| c.as_str()) {
+                        existing.push(c.to_string());
+                    }
+                }
+            }
+        }
+        Some(toml_edit::Item::ArrayOfTables(aot)) => {
+            for t in aot.iter() {
+                if let Some(c) = t.get("client_cert").and_then(|c| c.as_str()) {
+                    existing.push(c.to_string());
+                }
+            }
+        }
+        _ => {}
+    }
+
+    let missing = seats
+        .iter()
+        .filter(|s| !existing.contains(&seat_cert(s)))
+        .cloned()
+        .collect();
+    Ok((doc, missing))
 }
 
 /// "1234" -> [1, 2, 3, 4] som Wolf vill ha lobby-PIN.

@@ -460,6 +460,20 @@ impl Daemon {
             ));
             return Ok(());
         }
+        let missing = wolf::seats_without_client(&path, &names)?;
+        if missing.is_empty() {
+            return Ok(());
+        }
+        match missing
+            .iter()
+            .try_for_each(|s| self.wolf.add_seat_client(s))
+        {
+            Ok(()) => {
+                log::info!("nya klienter i Wolf: {}", missing.join(", "));
+                return Ok(());
+            }
+            Err(e) => log::warn!("Wolf kan inte lägga till klienter medan den kör: {e:#}"),
+        }
         if wolf::ensure_paired_clients(&path, &names)? {
             self.note("lade till platsernas klienter i Wolfs konfiguration, startar om Wolf");
             self.restart_wolf();
@@ -1242,6 +1256,9 @@ impl Daemon {
         if sc.user() != sc.name {
             key["user"] = json!(sc.user());
         }
+        if sc.vrr {
+            key["vrr"] = json!(true);
+        }
         key.to_string()
     }
 
@@ -1575,6 +1592,10 @@ impl Daemon {
         if let Some(pin) = wolf::pin_digits(&sc.pin) {
             req["pin"] = json!(pin);
         }
+        if sc.vrr {
+            // Egen ändring i woof-wolf (vrr-wolf.patch).
+            req["video_settings"]["variable_refresh_rate"] = json!(true);
+        }
         log::info!(
             "plats '{name}': startar skrivbordet '{app_title}' {}x{}@{}",
             sc.width,
@@ -1721,6 +1742,9 @@ impl Daemon {
             if let Err(e) = self.sway.set_output_mode(&output, m) {
                 log::warn!("plats '{name}': kunde inte ställa in skärmens läge: {e:#}");
             }
+        }
+        if let Err(e) = self.sway.set_adaptive_sync(&output, c.vrr) {
+            log::warn!("plats '{name}': kunde inte ändra skärmens VRR: {e:#}");
         }
         let _ = self.sway.set_output_power(&output, true);
 

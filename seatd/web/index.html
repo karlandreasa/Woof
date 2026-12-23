@@ -48,10 +48,10 @@
   <h2>Platser</h2>
   <p class="hint">Varje plats är ett eget skrivbord som alltid körs. Det kan visas på sin skärm (lokalt), via Moonlight eller båda samtidigt.
   Användaren avgör vems filer, Steam och skrivbordsmiljö som används. I Moonlight loggar man in som användaren och kommer till samma skrivbord.
-  Platser utan skärm körs bara via Moonlight. Ändrad användare eller upplösning startar om skrivbordet.</p>
+  Platser utan skärm körs bara via Moonlight. Ändrad användare, upplösning eller VRR startar om skrivbordet.</p>
   <div class="scroll">
   <table>
-    <thead><tr><th>Namn</th><th title="Vems filer, Steam och skrivbordsmiljö som används.">Användare</th><th>Skärm</th><th>Upplösning</th><th>Ljud</th><th title="Platsen kan bara spela in från mikrofonen du väljer här. Kräver appen Skrivbord.">Mikrofon</th><th title="Ta emot ljud från iPhone, iPad och Mac. Kräver appen Skrivbord. På wifi kan en plats i taget vara mottagare.">AirPlay</th><th title="Öppna Steam Big Picture ovanpå skrivbordet när det startar.">Big Picture</th><th>Admin</th><th>Lokalt vid start</th><th>Enhetsregler</th></tr></thead>
+    <thead><tr><th>Namn</th><th title="Vems filer, Steam och skrivbordsmiljö som används.">Användare</th><th>Skärm</th><th>Upplösning</th><th title="Variabel uppdateringsfrekvens: bilden följer spelets takt, upp till vald Hz. Kräver en skärm med FreeSync eller G-Sync Compatible. I Moonlight: stäng av V-Sync och bildjämning (frame pacing).">VRR</th><th>Ljud</th><th title="Platsen kan bara spela in från mikrofonen du väljer här. Kräver appen Skrivbord.">Mikrofon</th><th title="Ta emot ljud från iPhone, iPad och Mac. Kräver appen Skrivbord. På wifi kan en plats i taget vara mottagare.">AirPlay</th><th title="Öppna Steam Big Picture ovanpå skrivbordet när det startar.">Big Picture</th><th>Admin</th><th>Lokalt vid start</th><th>Enhetsregler</th></tr></thead>
     <tbody id="seats"></tbody>
   </table>
   </div>
@@ -250,7 +250,7 @@ function seatsToRestart() {
     const s = seatsDraft.find(x => x.name === rt.config.name);
     if (!s) return `${rt.config.name} (tas bort)`;
     const m = effMode(s), n = rt.mode || {};
-    const same = m.width === n.width && m.height === n.height && m.refresh === n.refresh && (s.user || s.name) === rt.user;
+    const same = m.width === n.width && m.height === n.height && m.refresh === n.refresh && (s.user || s.name) === rt.user && !!s.vrr === !!rt.config.vrr;
     return same ? null : s.name;
   }).filter(Boolean);
 }
@@ -272,6 +272,7 @@ function renderSeats() {
       <td><select data-i="${i}" data-k="user">${s.user && state.users.some(u => u.id === s.user) ? '' : opt('', 'Välj…', true)}${state.users.map(u => opt(u.id, u.name, u.id === s.user)).join('')}</select></td>
       <td><select data-i="${i}" data-k="output">${outs}</select></td>
       <td>${modeSelects(s, i)}</td>
+      <td><input type="checkbox" data-i="${i}" data-k="vrr" ${s.vrr ? 'checked' : ''}></td>
       <td><select data-i="${i}" data-k="audio_sink" style="max-width:190px">${sinks}</select></td>
       <td><select data-i="${i}" data-k="microphone" style="max-width:190px">${mics}</select></td>
       <td><input type="checkbox" data-i="${i}" data-k="airplay" ${s.airplay ? 'checked' : ''}></td>
@@ -433,6 +434,7 @@ document.addEventListener('input', e => {
   const s = seatsDraft[+t.dataset.i], k = t.dataset.k;
   if (k === 'default') seatsDraft.forEach((x, j) => x.default = j === +t.dataset.i);
   else if (k === 'local') s.local = t.checked;
+  else if (k === 'vrr') s.vrr = t.checked;
   else if (k === 'airplay') {
     // Utan egna adresser (wifi) kan bara en plats vara mottagare.
     if (t.checked && state.network === 'podman') seatsDraft.forEach(x => x.airplay = false);

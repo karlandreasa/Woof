@@ -1,0 +1,545 @@
+diff --git a/gst-plugin-wayland-display/src/waylandsrc/imp.rs b/gst-plugin-wayland-display/src/waylandsrc/imp.rs
+index 82075ac..65b5ec7 100644
+--- a/gst-plugin-wayland-display/src/waylandsrc/imp.rs
++++ b/gst-plugin-wayland-display/src/waylandsrc/imp.rs
+@@ -53,6 +53,7 @@ pub struct Settings {
+     render_node: Option<String>,
+     input_devices: Vec<String>,
+     disable_intel_workaround: bool,
++    variable_refresh_rate: bool,
+     #[cfg(feature = "cuda")]
+     cuda_context: Option<Arc<Mutex<cuda::CUDAContext>>>,
+     #[cfg(feature = "cuda")]
+@@ -283,6 +284,14 @@ impl ObjectImpl for WaylandDisplaySrc {
+                     )
+                     .default_value(false)
+                     .build(),
++                glib::ParamSpecBoolean::builder("variable-refresh-rate")
++                    .nick("Variable refresh rate")
++                    .blurb(
++                        "Produce a frame when a client has drawn something new, at most at the negotiated framerate, instead of at a fixed rate",
++                    )
++                    .default_value(false)
++                    .mutable_playing()
++                    .build(),
+             ]
+         });
+ 
+@@ -346,6 +355,12 @@ impl ObjectImpl for WaylandDisplaySrc {
+                 settings.disable_intel_workaround =
+                     value.get::<bool>().expect("Type checked upstream");
+             }
++            "variable-refresh-rate" => {
++                let enabled = value.get::<bool>().expect("Type checked upstream");
++                self.settings.lock().unwrap().variable_refresh_rate = enabled;
++                // Queued until the compositor has started.
++                let _ = self.command_tx.send(Command::VariableRefreshRate(enabled));
++            }
+             _ => unreachable!(),
+         }
+     }
+@@ -380,6 +395,10 @@ impl ObjectImpl for WaylandDisplaySrc {
+                 let settings = self.settings.lock().unwrap();
+                 settings.disable_intel_workaround.to_value()
+             }
++            "variable-refresh-rate" => {
++                let settings = self.settings.lock().unwrap();
++                settings.variable_refresh_rate.to_value()
++            }
+             _ => unreachable!(),
+         }
+     }
+diff --git a/wayland-display-core/src/comp/mod.rs b/wayland-display-core/src/comp/mod.rs
+index 9809095..aa9628a 100644
+--- a/wayland-display-core/src/comp/mod.rs
++++ b/wayland-display-core/src/comp/mod.rs
+@@ -1,4 +1,4 @@
+-use super::{Command, DrmFormat, GstVideoInfo};
++use super::{Command, DrmFormat, GstVideoInfo, Tracer};
+ use gst_video::VideoInfo;
+ use smithay::backend::allocator::format::FormatSet;
+ use smithay::backend::input::AxisSource;
+@@ -14,6 +14,7 @@ use smithay::{
+         allocator::{Fourcc, dmabuf::Dmabuf},
+         drm::{DrmDeviceFd, DrmNode},
+         libinput::LibinputInputBackend,
++        SwapBuffersError,
+         renderer::{
+             Bind, Renderer,
+             damage::{Error as DTRError, OutputDamageTracker},
+@@ -32,7 +33,7 @@ use smithay::{
+     output::{Mode as OutputMode, Output, PhysicalProperties, Subpixel},
+     reexports::{
+         calloop::{
+-            EventLoop, Interest, LoopHandle, Mode, PostAction,
++            EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+             channel::{Channel, Event},
+             generic::Generic,
+             timer::{TimeoutAction, Timer},
+@@ -68,7 +69,10 @@ use std::sync::Mutex;
+ use std::{
+     collections::HashSet,
+     ffi::CString,
+-    sync::{Arc, mpsc::Sender},
++    sync::{
++        Arc,
++        mpsc::{Sender, SyncSender},
++    },
+     time::{Duration, Instant},
+ };
+ use tracing::debug;
+@@ -100,6 +104,26 @@ impl ClientData for ClientState {
+     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+ }
+ 
++type FrameSender = SyncSender<Result<gst::Buffer, SwapBuffersError>>;
++
++/// Variable refresh rate: a requested frame is held back until a client has committed
++/// something new, but no longer than [`MAX_FRAME_REPEAT`].
++#[derive(Default)]
++pub(crate) struct VariableRefresh {
++    pub(crate) enabled: bool,
++    /// Something has changed since the last frame.
++    pub(crate) dirty: bool,
++    /// The frame downstream is waiting for.
++    request: Option<(FrameSender, Option<Tracer>)>,
++    /// Wakes the event loop when the last frame has to be repeated.
++    repeat_timer: Option<RegistrationToken>,
++    drawn_pointer: Point<f64, Logical>,
++}
++
++/// Longest time between two frames with variable refresh rate. Encoders and clients need a
++/// steady stream; displays with a higher minimum rate repeat frames themselves.
++const MAX_FRAME_REPEAT: Duration = Duration::from_nanos(1_000_000_000 / 30);
++
+ #[allow(dead_code)]
+ pub struct State {
+     pub handle: LoopHandle<'static, State>,
+@@ -113,6 +137,7 @@ pub struct State {
+     pub renderer: GlesRenderer,
+     dmabuf_global: Option<(DmabufGlobal, GlobalId)>,
+     last_render: Option<Instant>,
++    pub(crate) vrr: VariableRefresh,
+ 
+     // management
+     pub output: Option<Output>,
+@@ -275,6 +300,7 @@ impl State {
+             dmabuf_global,
+             video_info: None,
+             last_render: None,
++            vrr: VariableRefresh::default(),
+ 
+             space,
+             popups: PopupManager::default(),
+@@ -308,6 +334,158 @@ impl State {
+         }
+     }
+ 
++    /// Shortest time between two frames, from the negotiated framerate.
++    fn frame_interval(&self) -> Duration {
++        let framerate = self.video_info.as_ref().unwrap().fps();
++        Duration::from_secs_f64(framerate.denom() as f64 / framerate.numer() as f64)
++    }
++
++    /// Variable refresh rate: remember that downstream wants a frame. [`State::render_if_due`]
++    /// renders it; the timers only wake the event loop.
++    pub(crate) fn request_frame(&mut self, sender: FrameSender, tracer: Option<Tracer>) {
++        self.vrr.request = Some((sender, tracer));
++        let Some(last_render) = self.last_render else {
++            return;
++        };
++        let interval = self.frame_interval();
++        let wake = |at| {
++            self.handle
++                .insert_source(Timer::from_deadline(at), |_, _, _| TimeoutAction::Drop)
++                .inspect_err(|err| tracing::error!(?err, "Event loop error."))
++                .ok()
++        };
++        let earliest = last_render + interval;
++        if earliest > Instant::now() {
++            wake(earliest);
++        }
++        let repeat_timer = wake(last_render + MAX_FRAME_REPEAT.max(interval));
++        if let Some(old) = std::mem::replace(&mut self.vrr.repeat_timer, repeat_timer) {
++            self.handle.remove(old);
++        }
++    }
++
++    /// Render the held back frame if there is something new to show, or if the last one has
++    /// to be repeated.
++    pub(crate) fn render_if_due(&mut self) {
++        if self.vrr.request.is_none() || self.video_info.is_none() {
++            return;
++        }
++        let now = Instant::now();
++        // Motion with a hidden or locked pointer changes nothing on screen. Rendering for it
++        // would tie a game's frame rate to the mouse.
++        let pointer_moved = !matches!(self.cursor_state, CursorImageStatus::Hidden)
++            && self.pointer_location != self.vrr.drawn_pointer;
++        if let Some(last_render) = self.last_render {
++            let interval = self.frame_interval();
++            let since = now.duration_since(last_render);
++            let changed = self.vrr.dirty || pointer_moved;
++            if since < interval || (!changed && since < MAX_FRAME_REPEAT.max(interval)) {
++                return;
++            }
++        }
++        if let Some(timer) = self.vrr.repeat_timer.take() {
++            self.handle.remove(timer);
++        }
++        self.vrr.dirty = false;
++        self.vrr.drawn_pointer = self.pointer_location;
++        if let Some((sender, tracer)) = self.vrr.request.take() {
++            self.render(&sender, &tracer, now);
++        }
++    }
++
++    /// Render a frame, hand it to downstream and tell the clients.
++    fn render(&mut self, buffer_sender: &FrameSender, tracer: &Option<Tracer>, now: Instant) {
++        let _span = match tracer {
++            Some(tracer) => Some(tracer.trace("render")),
++            None => None,
++        };
++        if let Err(_) = match self.create_frame() {
++            Ok((buf, render_result)) => {
++                render_result
++                    .sync
++                    .wait()
++                    .expect("Error during render_result.sync"); // we need to wait before giving a hardware buffer to gstreamer or we might not be done writing to it
++                let res = buffer_sender.send(Ok(buf));
++                let rendered_states = &render_result.states;
++                let rendered_damage = render_result.damage.is_some();
++
++                if let Some(output) = self.output.as_ref() {
++                    let mut output_presentation_feedback =
++                        OutputPresentationFeedback::new(output);
++                    for window in self.space.elements() {
++                        window.with_surfaces(|surface, states| {
++                            update_surface_primary_scanout_output(
++                                surface,
++                                output,
++                                states,
++                                rendered_states,
++                                |next_output, _, _, _| next_output,
++                            );
++                        });
++                        window.send_frame(
++                            output,
++                            self.clock.now(),
++                            Some(Duration::ZERO),
++                            |_, _| Some(output.clone()),
++                        );
++                        window.take_presentation_feedback(
++                            &mut output_presentation_feedback,
++                            surface_primary_scanout_output,
++                            |surface, _| {
++                                surface_presentation_feedback_flags_from_states(
++                                    surface,
++                                    rendered_states,
++                                )
++                            },
++                        );
++                    }
++                    if rendered_damage {
++                        output_presentation_feedback.presented(
++                            self.clock.now(),
++                            output
++                                .current_mode()
++                                .map(|mode| {
++                                    let interval =
++                                        Duration::from_secs_f64(1_000f64 / mode.refresh as f64);
++                                    if self.vrr.enabled {
++                                        Refresh::variable(interval)
++                                    } else {
++                                        Refresh::fixed(interval)
++                                    }
++                                })
++                                .unwrap_or(Refresh::Unknown),
++                            0,
++                            wp_presentation_feedback::Kind::Vsync,
++                        );
++                    }
++                    if let CursorImageStatus::Surface(wl_surface) =
++                        &self.cursor_state
++                    {
++                        send_frames_surface_tree(
++                            wl_surface,
++                            output,
++                            self.clock.now(),
++                            None,
++                            |_, _| Some(output.clone()),
++                        )
++                    }
++                }
++
++                self.last_render = Some(now);
++                res
++            }
++            Err(err) => {
++                tracing::error!(?err, "Rendering failed.");
++                buffer_sender.send(Err(match err {
++                    DTRError::OutputNoMode(_) => unreachable!(),
++                    DTRError::Rendering(err) => err.into(),
++                }))
++            }
++        } {
++            self.should_quit = true;
++        }
++    }
++
+     /// Release the seat's input devices before the compositor state is dropped.
+     ///
+     /// A popup grab still active when the session ends holds the seat's own handles in a
+@@ -517,11 +695,20 @@ pub(crate) fn init(
+             match event {
+                 Event::Msg(Command::VideoInfo(video_info)) => {
+                     apply_video_info(state, video_info, &render_target, render_node.clone());
++                    state.vrr.dirty = true;
+                 }
+                 Event::Msg(Command::InputDevice(path)) => {
+                     tracing::info!(path, "Adding input device.");
+                     state.input_context.path_add_device(&path);
+                 }
++                Event::Msg(Command::Buffer(buffer_sender, tracer)) if state.vrr.enabled => {
++                    state.request_frame(buffer_sender, tracer);
++                }
++                Event::Msg(Command::VariableRefreshRate(enabled)) => {
++                    tracing::info!(enabled, "Variable refresh rate.");
++                    state.vrr.enabled = enabled;
++                    state.vrr.dirty = true;
++                }
+                 Event::Msg(Command::Buffer(buffer_sender, tracer)) => {
+                     let wait = if let Some(last_render) = state.last_render {
+                         let base_info = state.video_info.as_ref().unwrap().clone();
+@@ -539,100 +726,12 @@ pub(crate) fn init(
+                         None
+                     };
+ 
+-                    let render = move |state: &mut State, now: Instant| {
+-                        let _span = match tracer {
+-                            Some(ref tracer) => Some(tracer.trace("render")),
+-                            None => None,
+-                        };
+-                        if let Err(_) = match state.create_frame() {
+-                            Ok((buf, render_result)) => {
+-                                render_result
+-                                    .sync
+-                                    .wait()
+-                                    .expect("Error during render_result.sync"); // we need to wait before giving a hardware buffer to gstreamer or we might not be done writing to it
+-                                let res = buffer_sender.send(Ok(buf));
+-                                let rendered_states = &render_result.states;
+-                                let rendered_damage = render_result.damage.is_some();
+-
+-                                if let Some(output) = state.output.as_ref() {
+-                                    let mut output_presentation_feedback =
+-                                        OutputPresentationFeedback::new(output);
+-                                    for window in state.space.elements() {
+-                                        window.with_surfaces(|surface, states| {
+-                                            update_surface_primary_scanout_output(
+-                                                surface,
+-                                                output,
+-                                                states,
+-                                                rendered_states,
+-                                                |next_output, _, _, _| next_output,
+-                                            );
+-                                        });
+-                                        window.send_frame(
+-                                            output,
+-                                            state.clock.now(),
+-                                            Some(Duration::ZERO),
+-                                            |_, _| Some(output.clone()),
+-                                        );
+-                                        window.take_presentation_feedback(
+-                                            &mut output_presentation_feedback,
+-                                            surface_primary_scanout_output,
+-                                            |surface, _| {
+-                                                surface_presentation_feedback_flags_from_states(
+-                                                    surface,
+-                                                    rendered_states,
+-                                                )
+-                                            },
+-                                        );
+-                                    }
+-                                    if rendered_damage {
+-                                        output_presentation_feedback.presented(
+-                                            state.clock.now(),
+-                                            output
+-                                                .current_mode()
+-                                                .map(|mode| {
+-                                                    Refresh::fixed(Duration::from_secs_f64(
+-                                                        1_000f64 / mode.refresh as f64,
+-                                                    ))
+-                                                })
+-                                                .unwrap_or(Refresh::Unknown),
+-                                            0,
+-                                            wp_presentation_feedback::Kind::Vsync,
+-                                        );
+-                                    }
+-                                    if let CursorImageStatus::Surface(wl_surface) =
+-                                        &state.cursor_state
+-                                    {
+-                                        send_frames_surface_tree(
+-                                            wl_surface,
+-                                            output,
+-                                            state.clock.now(),
+-                                            None,
+-                                            |_, _| Some(output.clone()),
+-                                        )
+-                                    }
+-                                }
+-
+-                                state.last_render = Some(now);
+-                                res
+-                            }
+-                            Err(err) => {
+-                                tracing::error!(?err, "Rendering failed.");
+-                                buffer_sender.send(Err(match err {
+-                                    DTRError::OutputNoMode(_) => unreachable!(),
+-                                    DTRError::Rendering(err) => err.into(),
+-                                }))
+-                            }
+-                        } {
+-                            state.should_quit = true;
+-                        }
+-                    };
+-
+                     match wait {
+                         Some(duration) => {
+                             if let Err(err) = state.handle.insert_source(
+                                 Timer::from_duration(duration),
+                                 move |now, _, data| {
+-                                    render(data, now);
++                                    data.render(&buffer_sender, &tracer, now);
+                                     TimeoutAction::Drop
+                                 },
+                             ) {
+@@ -640,7 +739,7 @@ pub(crate) fn init(
+                                 state.should_quit = true;
+                             };
+                         }
+-                        None => render(state, Instant::now()),
++                        None => state.render(&buffer_sender, &tracer, Instant::now()),
+                     };
+                 }
+                 #[cfg(feature = "cuda")]
+@@ -823,6 +922,8 @@ pub(crate) fn init(
+ 
+     let signal = event_loop.get_signal();
+     if let Err(err) = event_loop.run(None, &mut state, |state| {
++        // Before the flush, so that clients get their frame callbacks at once.
++        state.render_if_due();
+         state.dh.flush_clients().expect("Failed to flush clients");
+         state.space.refresh();
+         state.popups.cleanup();
+diff --git a/wayland-display-core/src/lib.rs b/wayland-display-core/src/lib.rs
+index 484b989..f6e156a 100644
+--- a/wayland-display-core/src/lib.rs
++++ b/wayland-display-core/src/lib.rs
+@@ -34,6 +34,8 @@ pub enum Command {
+     ),
+     #[cfg(feature = "cuda")]
+     UpdateCUDABufferPool(Arc<Mutex<Option<CUDABufferPool>>>),
++    /// Produce a frame when there is something new to show instead of at a fixed rate.
++    VariableRefreshRate(bool),
+     KeyboardInput(u32, KeyState),
+     PointerMotion(Point<f64, Logical>),
+     PointerMotionAbsolute(Point<f64, Logical>),
+diff --git a/wayland-display-core/src/tests/mod.rs b/wayland-display-core/src/tests/mod.rs
+index 0966159..0159471 100644
+--- a/wayland-display-core/src/tests/mod.rs
++++ b/wayland-display-core/src/tests/mod.rs
+@@ -3,3 +3,4 @@ mod device;
+ mod fixture;
+ mod test_pointer;
+ mod test_resolution;
++mod test_vrr;
+diff --git a/wayland-display-core/src/tests/test_vrr.rs b/wayland-display-core/src/tests/test_vrr.rs
+new file mode 100644
+index 0000000..83e8b33
+--- /dev/null
++++ b/wayland-display-core/src/tests/test_vrr.rs
+@@ -0,0 +1,60 @@
++use crate::tests::fixture::Fixture;
++use gst_video::{VideoFormat, VideoInfo};
++use smithay::input::pointer::{CursorIcon, CursorImageStatus};
++use std::sync::mpsc::sync_channel;
++use std::time::Duration;
++use test_log::test;
++
++/// Ask for a frame, let `change` alter the compositor, and tell whether the frame was
++/// rendered within `wait`. The negotiated rate is 100 fps and a frame is repeated after 33 ms.
++fn renders(f: &mut Fixture, wait: u64, change: impl FnOnce(&mut Fixture)) -> bool {
++    let (tx, rx) = sync_channel(1);
++    f.server.request_frame(tx, None);
++    change(f);
++    std::thread::sleep(Duration::from_millis(wait));
++    f.server.render_if_due();
++    let rendered = rx.try_recv().is_ok();
++    if !rendered {
++        // Don't leave the request behind.
++        std::thread::sleep(Duration::from_millis(40));
++        f.server.render_if_due();
++        assert!(rx.try_recv().is_ok(), "an unchanged frame has to be repeated");
++    }
++    rendered
++}
++
++#[test]
++fn frames_follow_changes() {
++    let mut f = Fixture::new();
++    f.server.video_info = Some(
++        VideoInfo::builder(VideoFormat::Rgba, 320, 240)
++            .fps(gst::Fraction::new(100, 1))
++            .build()
++            .unwrap(),
++    );
++    f.server.vrr.enabled = true;
++    assert!(renders(&mut f, 0, |_| {}), "the first frame is not held back");
++    // Software rendering compiles its shaders during the first frames.
++    for _ in 0..3 {
++        renders(&mut f, 40, |_| {});
++    }
++
++    assert!(!renders(&mut f, 15, |_| {}), "nothing has changed");
++    assert!(renders(&mut f, 15, |f| f.server.vrr.dirty = true));
++    assert!(
++        !renders(&mut f, 0, |f| f.server.vrr.dirty = true),
++        "faster than the negotiated rate"
++    );
++
++    f.server.cursor_state = CursorImageStatus::Named(CursorIcon::Default);
++    assert!(renders(&mut f, 15, |f| {
++        f.server.pointer_motion_absolute(0, (10., 10.).into())
++    }));
++    f.server.cursor_state = CursorImageStatus::Hidden;
++    assert!(
++        !renders(&mut f, 15, |f| {
++            f.server.pointer_motion_absolute(0, (20., 20.).into())
++        }),
++        "a hidden pointer must not drive the frame rate"
++    );
++}
+diff --git a/wayland-display-core/src/wayland/handlers/compositor.rs b/wayland-display-core/src/wayland/handlers/compositor.rs
+index 099afe0..bb9ac38 100644
+--- a/wayland-display-core/src/wayland/handlers/compositor.rs
++++ b/wayland-display-core/src/wayland/handlers/compositor.rs
+@@ -100,6 +100,7 @@ impl CompositorHandler for State {
+ 
+     fn commit(&mut self, surface: &WlSurface) {
+         on_commit_buffer_handler::<Self>(surface);
++        self.vrr.dirty = true;
+ 
+         if let Some(window) = self
+             .space
+diff --git a/wayland-display-core/src/wayland/handlers/seat.rs b/wayland-display-core/src/wayland/handlers/seat.rs
+index bdfc4b8..a1d649d 100644
+--- a/wayland-display-core/src/wayland/handlers/seat.rs
++++ b/wayland-display-core/src/wayland/handlers/seat.rs
+@@ -30,6 +30,7 @@ impl SeatHandler for State {
+ 
+     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
+         self.cursor_state = image;
++        self.vrr.dirty = true;
+     }
+ }
+ 

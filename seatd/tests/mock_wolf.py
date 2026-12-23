@@ -25,7 +25,7 @@ STEAM = {"title": "Steam", "id": "s1",
          "runner": dict(RUNNER, name="WolfSteam", image="ghcr.io/games-on-whales/steam:fedora",
                         env=["RUN_SWAY=true"])}
 MOON = [{"title": "Wolf UI", "id": "1", "runner": {"type": "docker", "image": "ghcr.io/games-on-whales/wolf-ui"}}]
-SESSIONS, LOBBIES, APPS = set(), {}, {}
+SESSIONS, LOBBIES, APPS, GAMMAL = set(), {}, {}, []
 
 def udp(port):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -67,6 +67,13 @@ def handle(c):
         MOON.append(j)
     elif path == "/api/v1/apps/delete":
         MOON[:] = [a for a in MOON if a["id"] != j["id"]]
+    elif path == "/mock/gammal":  # en Wolf utan clients/add
+        GAMMAL.append(1)
+    elif path == "/api/v1/clients/add" and not GAMMAL:
+        t = open(CFG).read().replace("paired_clients = []\n", "")
+        open(CFG, "w").write(t + f'\n[[paired_clients]]\nclient_cert = "{j["client_cert"]}"\napp_state_folder = "{j["app_state_folder"]}"\n')
+    elif path == "/api/v1/clients/add":
+        resp, code = {"success": False, "error": "Not found"}, 404
     elif path == "/api/v1/clients":
         resp["clients"] = clients()
     elif path == "/api/v1/sessions/add":

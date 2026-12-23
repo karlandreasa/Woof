@@ -8,9 +8,17 @@
 #   72922fe), som inte finns i Wolf stable.
 # - bildminne.patch (videodelen): varje anslutning lämnade annars en hel bildruta kvar i
 #   grafikminnet (4 MB i 720p, 32 MB i 4K) tills Wolf startades om. Felet finns även uppströms.
+# - vrr-bildyta.patch och vrr-wolf.patch: variabel uppdateringsfrekvens. Ett skrivbord som skapas
+#   med "variable_refresh_rate" får en ny bild när något har ritats, i stället för i fast takt.
+#   Egen funktion, finns inte uppströms.
 # - frankoppling.patch (Wolf): en klient som kopplar från inne i ett skrivbord skadar annars Wolf.
+# - platsklient.patch (Wolf): API-anropet clients/add, så att en ny plats kan läggas till utan att
+#   Wolf startas om och alla skrivbord avslutas.
+# - interpipe-storlek.patch (GStreamer-tillägget gst-interpipe): en klient som byter till ett skrivbord
+#   som ingen annan tittar på fick veta den nya bildstorleken för sent. Bilden blev felbeskuren en
+#   stund, och ibland bröts strömmen vid utloggning.
 #
-# När Wolf stable har alla tre: ta bort den här avbildningen och peka wolf.container på
+# När Wolf stable har allt detta: ta bort den här avbildningen och peka wolf.container på
 # ghcr.io/games-on-whales/wolf:stable igen.
 #
 # Allt är låst till versionerna som hör ihop: BASE_IMAGE byggdes med WAYLAND_DISPLAY_REV och
@@ -30,10 +38,10 @@ RUN git clone https://github.com/games-on-whales/gst-wayland-display /src \
     && cargo build --release --locked --workspace --features cuda \
     && strip target/release/libgstwaylanddisplaysrc.so
 
-# Ett eget steg: Wolf nedan byggs inte om när bara den här patchen ändras (gränssnittet är detsamma).
+# Ett eget steg: Wolf nedan byggs inte om när bara de här patcharna ändras (gränssnittet är detsamma).
 FROM bygg AS bildyta
-COPY wolf/bildminne.patch /tmp/
-RUN cd /src && git apply /tmp/bildminne.patch \
+COPY wolf/bildminne.patch wolf/vrr-bildyta.patch /tmp/
+RUN cd /src && git apply /tmp/bildminne.patch /tmp/vrr-bildyta.patch \
     && cargo build --release --locked --workspace --features cuda \
     && strip target/release/libgstwaylanddisplaysrc.so
 
@@ -61,12 +69,24 @@ RUN cmake -B/bygge -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_STANDARD=20 -DC
 # Först utan patchar: ett eget lager, så att en ändrad patch bara bygger om det som ändrats.
 RUN ninja -C /bygge ${JOBS:+-j${JOBS}} wolf
 # frankoppling: en klient som kopplar från inne i ett skrivbord skadade Wolf (punkt 26 i arbetsloggen).
-COPY wolf/frankoppling.patch /tmp/
-RUN git apply /tmp/frankoppling.patch && ninja -C /bygge ${JOBS:+-j${JOBS}} wolf
+COPY wolf/frankoppling.patch wolf/vrr-wolf.patch wolf/platsklient.patch /tmp/
+RUN git apply /tmp/frankoppling.patch /tmp/vrr-wolf.patch /tmp/platsklient.patch \
+    && ninja -C /bygge ${JOBS:+-j${JOBS}} wolf
+
+# Samma källkod som i GSTREAMER_IMAGE.
+FROM ${GSTREAMER_IMAGE} AS interpipe
+ARG INTERPIPE_REV=0c454917cb3cf4f2b2f2729f5f72a4dee072c7c9
+RUN dnf install -y meson ninja-build gcc git && dnf clean all
+COPY wolf/interpipe-storlek.patch /tmp/
+RUN git clone https://github.com/games-on-whales/gst-interpipe /interpipe && cd /interpipe \
+    && git checkout "${INTERPIPE_REV}" && git apply /tmp/interpipe-storlek.patch \
+    && meson setup build -Denable-gtk-doc=false && ninja -C build
 
 FROM ${BASE_IMAGE}
 COPY --from=bildyta /src/target/release/libgstwaylanddisplaysrc.so \
     /usr/local/lib/x86_64-linux-gnu/gstreamer-1.0/libgstwaylanddisplaysrc.so
+COPY --from=interpipe /interpipe/build/gst/interpipe/libgstinterpipe.so \
+    /usr/local/lib64/gstreamer-1.0/libgstinterpipe.so
 COPY --from=wolf /bygge/src/moonlight-server/wolf /wolf/wolf
 # Samma libicu som programmet länkats mot (som i Wolfs egen Dockerfile).
 COPY --from=wolf /usr/lib64/libicu*.so.* /usr/lib64/
