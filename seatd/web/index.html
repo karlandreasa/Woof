@@ -267,7 +267,8 @@ const isSink = (k, saved) => !!saved && (saved === k.name || (k.name.startsWith(
 
 function renderSeats() {
   $('#seats').innerHTML = seatsDraft.map((s, i) => {
-    const outs = opt('*', 'Första lediga', s.output === '*') + state.outputs.map(o => opt(o.name, `${o.name} – ${o.desc}`, s.output === o.name)).join('');
+    const outs = opt('*', 'Första lediga', s.output === '*') + state.outputs.map(o => opt(o.name, `${o.name} – ${o.desc}`, s.output === o.name)).join('')
+      + (s.output !== '*' && !state.outputs.some(o => o.name === s.output) ? opt(s.output, `${s.output} (finns inte just nu)`, true) : '');
     const sinks = opt('', 'Automatiskt', !s.audio_sink) + state.sinks.map(k => opt(k.name, k.description || k.name, isSink(k, s.audio_sink))).join('')
       + (s.audio_sink && !state.sinks.some(k => isSink(k, s.audio_sink)) ? opt(s.audio_sink, `${s.audio_sink} (finns inte just nu)`, true) : '');
     const known = (state.sources || []).some(k => k.name === s.microphone);

@@ -423,10 +423,30 @@ Woofs egna mottagare göms i listan, annars kan en plats spela till sig själv.
     halvsekunden, efter den 0 fel på 16 nya sessioner och 160 snabba byten.
     Första försöket (släng bilder med fel storlek) gav frusen bild och togs bort.
 
-29. **Platsens skärm visas fel när den inte är inkopplad** (hittat 2026-12-23, inte rättat): i
+29. **Platsens skärm visas fel när den inte är inkopplad** (hittat 2026-12-23; ändring skriven i
+    `seatd/web/index.html`, fem fall av listan provade i gjs på VM:en, inte i webbläsare): i
     webbgränssnittet står det *Första lediga* i stället för den valda skärmen. Inställningen i filen är
     oförändrad och sparas rätt så länge man inte rör rutan. Ljud och mikrofon visar redan "(finns inte
     just nu)"; samma sak behövs för skärmen.
+
+31. **Stoppade skrivbordscontainrar blir kvar när Wolf startas om: rättat 2026-12-23**
+    (`wolf.container`, godkänt av Andreas). Stoppade `WoofSeat-…` och `WoofLogin_…` tas bort innan
+    Wolf startar. Körande containrar rörs inte.
+    - **Provat på VM:en** med en omstart av Wolf och två provcontainrar: rätt en togs bort, den andra
+      var kvar, båda skrivborden startade igen.
+    - *Kvar:* KDE stängdes några sekunder efter att Wolf startat om, så den containern tas först nästa
+      gång. Det blir alltså några få kvar, men de samlas inte på hög.
+    - *Trolig orsak* (läst i Wolfs kod, inte provat): vid avstängning väntar Wolf på att listan över
+      skrivbord är tom, inte på att containrarna är borttagna (`wolf.cpp`, `runners/docker.cpp`).
+      Efter en krasch städas de inte alls. Namnet innehåller skrivbordets id, så de återanvänds aldrig.
+    - *Granskat på VM:en 2026-12-23:* 50 stoppade containrar. Alla har hemmappen monterad utanför
+      containern. 48 innehåller bara startfiler, cache och tillfälliga filer. En har dessutom avbrutna
+      hämtningar från Software (Flatpak-delar och 486 rpm-paket, ca 6 GB), en har Mint-temana, som nu
+      ligger i avbildningen. Alla 50 borttagna efter Andreas godkännande; Steam och spel i hemmapparna
+      oförändrade.
+    - Program som installeras med dnf inne i ett skrivbord hamnar utanför hemmappen och följer aldrig
+      med till nästa start, med eller utan rensning.
+    - Platsernas nätverk (`woof-nat-<plats>`) är också containrar och får inte rensas.
 
 ### Steg 2: VRR (Wolfs bildyta, patch i `woof-wolf`)
 Viktigast av Andreas önskemål och billigast att bygga: bildytan patchas på samma sätt som
@@ -540,9 +560,10 @@ här eftersom båda ändringarna påverkar när skrivbord startas om. 23 sist oc
     - **Inte provat:** riktiga kontroller (USB, Bluetooth, Xbox-dongel) och Steam.
     - **Vid flytt** av en inkopplad kontroll får spelet på den gamla platsen veta att den dragits ur. Ett
       program som struntar i det kan läsa den tills det avslutas.
-    - **Obestämt (Andreas):** Steam Input kan bara göra om en kontroll till en virtuell Xbox-kontroll om
+    - **Steam Input och `/dev/uinput`:** Steam Input kan bara göra om en kontroll till en virtuell Xbox-kontroll om
       containern får `/dev/uinput`. Det ger program i skrivbordet möjlighet att skapa tangentbord och
       möss på värden, så det är inte påslaget. Prova först vad Steam klarar utan.
+      **Beslut 2026-12-23:** `/dev/uinput` förblir av.
 11. **`/dev/fuse` i skrivborden: klart 2026-12-23.** woof-seatd lägger till enheten i skrivbordens
     container, så att dokumentportalen startar. Ingen ändrad säkerhetsprofil behövdes. Provat på VM:en
     i XFCE och KDE med en tillfällig användare och Flatpak-programmet Textredigerare: det når inte en
@@ -564,13 +585,37 @@ inställningar; 6 behövs för att välja kort och varna. 16 visas där drivruti
 10. **Bredder som inte går jämnt ut: finns inte längre på Nvidia** (provat 2026-12-23). Felet hörde till den
     gamla bildvägen (`unixfdsink`), som ersattes av CUDA. Prov med låtsasskärm i 1234×700, 1366×768,
     1680×1050 och 1918×1078: rätt storlek i strömmen; 1234 och 1366 är granskade för ögat och hela.
-    **Förslag till Andreas:** bygg inte om visningen till en container nu (den valda lösningen); det
+    **Beslut 2026-12-23: hoppas över.** Visningen byggs inte om till en container nu; det
     ändrar den lokala bilden utan nytta. Ta upp det igen om en ny Fedora-version får cudaipc att sluta
     fungera, eller när AMD/Intel-vägen (3) byggs. Kontrollera då VRR (22).
 3. **Hybriddatorer** (Intel + Nvidia, AMD + Nvidia, valfri kombination) och datorer med bara
    Intel. Bilden ska gå direkt mellan grafikkorten när det behövs, utan extra kopior i RAM.
    Hör ihop med: lokal bild på AMD/Intel (DMABuf-vägen har bara en ruta och flimrar; CUDA
    finns bara på Nvidia) och reservväg när skärm och rendering sitter på olika kort.
+   **Pågår: prov på Andreas laptop** (Intel + RTX 4060, Woof på USB-SSD, Bazzite på laptopen).
+   - *Läge 2026-12-23:* första starten stannade vid `grub>` med nya rader som rullade. Senare startade
+     den; orsaken är inte känd. Därefter svart skärm med muspekare, så Sway visar bild. Skrivbordet har
+     inte synts än. Okänt om laptopen hade internet: första starten hämtar flera GB, och Woof har inget
+     sätt att välja wifi. Root har inget lösenord, så det går inte att logga in i textkonsolen.
+   - *Nästa steg, från Claude Code i Bazzite med SSD:n inkopplad (inte provat):*
+     1. Undersök SSD:n skrivskyddat först: `lsblk -f`, EFI-partitionen, `grub.cfg`, `bootuuid.cfg`,
+        `loader/entries` och om UUID:erna stämmer. Läs journalen från starten (`journalctl -D` mot
+        SSD:ns `var/log/journal`): nätverk, `woof-prepare`, `woof-network`, `wolf`, `woof-seatd`.
+     2. Visa Andreas vad som ska ändras innan något skrivs. Bara SSD:n ändras, inte Bazzite.
+     3. Wifi: kopiera Bazzites sparade anslutning till SSD:ns `etc/NetworkManager/system-connections`
+        (ägare root, rättighet 600).
+     4. Tailscale: finns inte i Woof. Förslag: container via Quadlet i `/etc/containers/systemd` med
+        tillståndet i `/var`, så att det överlever uppdateringar. Andreas loggar in själv.
+     5. SSH-nyckel för root från Bazzite, så att Woof kan felsökas när laptopen startat från SSD:n.
+     6. Filer som skrivs från Bazzite behöver rätt SELinux-märkning, annars nekas de i Woof.
+     - Systemets `/etc` ligger på SSD:n under `ostree/deploy/default/deploy/<id>.0/etc` och `/var` under
+       `ostree/deploy/default/var`. Lösenord, nycklar och adresser ska aldrig in i repot.
+   - *Prova sedan utan ändringar i bildvägen.* Enligt koden ritas skrivbordet på Nvidia-kortet och
+     visaren kopierar bilden via RAM (`cudadownload`) till det kort Sway använder. Mät det först
+     (inbyggd skärm, sedan extern), och föreslå därefter hur bilden kan gå direkt mellan korten.
+   - *Kontrollera också:* laptopens pekplatta är troligen död, eftersom `sway.config` stänger av alla
+     `type:touchpad` (gjort för DualSense).
+   - **Förslag, inte godkända:** välja wifi i Woof, och Tailscale inbyggt.
 4. **Grafikkort per plats**, oberoende av fysisk skärm. Lägen: Automatiskt / visst kort /
    Ingen styrning. Sätter lobbyns `wayland_render_node`/`runner_render_node` och
    PRIME-variabler (`__NV_PRIME_RENDER_OFFLOAD`, `__GLX_VENDOR_LIBRARY_NAME`,
@@ -675,3 +720,5 @@ Se README → "Kända begränsningar".
 | 2026-12-23 | Riktiga tidsstämplar i Moonlight (23), av från början. Omstart av skrivbord under en klient provad (8). Steg 3 klart i kod. |
 | 2026-12-23 | Lokala handkontroller direkt in i skrivbordet (7c). `/dev/fuse` i skrivborden (11). Vibration via Moonlight provad (7b). Rättat 2 s svart bild vid anslutning (30). |
 | 2026-12-23 | Minnesanvändning och varning i webbgränssnittet (6). Udda bredder provade, felet finns inte kvar (10). |
+| 2026-12-23 | Beslut: 10 hoppas över, `/dev/uinput` förblir av. Ändring för 29 skriven och listan provad i gjs. Kvarblivna containrar (31) granskade och borttagna, rensning när Wolf startar provad på VM:en. |
+| 2026-12-23 | Laptop-provet (3) påbörjat: startar från USB-SSD till svart skärm med pekare. Fortsätter från Claude Code i Bazzite. |

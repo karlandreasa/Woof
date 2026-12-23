@@ -10,6 +10,8 @@ After=network-online.target podman.socket woof-prepare.service woof-network.serv
 [Service]
 TimeoutStartSec=900
 ExecStartPre=-/usr/bin/podman rm --force WolfPulseAudio
+# Skrivbord som blev kvar när Wolf stängdes eller kraschade. Bara stoppade; hemmapparna ligger utanför.
+ExecStartPre=-/bin/sh -c 'podman ps -aq --filter status=exited --filter status=created --filter name=^WoofSeat- --filter name=^WoofLogin_ | xargs -r podman rm'
 Restart=on-failure
 RestartSec=5
 StartLimitBurst=5
